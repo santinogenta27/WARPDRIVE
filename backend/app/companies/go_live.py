@@ -98,8 +98,8 @@ def readiness(conn: psycopg.Connection, tenant_id: uuid.UUID) -> Readiness:
         # armados desde lo que sabe el agente, con el mismo umbral que el reporte.
         if simulated is None:
             reason = (
-                "Falta el chequeo antes de salir (Go live → Try it), o subí tu historial y corré "
-                "el reporte de preparación."
+                "Falta el chequeo antes de salir (en Salí en vivo, paso 4), o subí tu historial y "
+                "corré el reporte de preparación."
             )
             return Readiness(False, live, None, limit, (reason,), simulation=None)
         failed: tuple[str, ...] = ()
