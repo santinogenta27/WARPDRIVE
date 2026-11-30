@@ -144,6 +144,7 @@ def test_si_el_agente_ya_ofrecio_el_cambio_en_su_respuesta_no_se_vuelve_a_ofrece
             (
                 northwind.seed.tenant_id,
                 case_id,
+                "Your order NW-4528 was delivered on November 2nd and the total was $213.00. "
                 "Since that's over $100, it needs a quick review. Would you like to exchange "
                 "the boots for another size instead?",
             ),
@@ -163,5 +164,21 @@ def test_una_respuesta_sin_alternativas_no_cuenta_como_oferta(northwind: Any) ->
             (northwind.seed.tenant_id, case_id, "Your order NW-4533 was delivered on November 6."),
         )
     first = _run(northwind, case_id, "iniciar_reembolso", {"order_id": "NW-4533", "amount": 89},
+                 "emily")  # fmt: skip
+    assert first.status == "denied" and first.reason == RETENTION_REASON
+
+
+def test_una_oferta_sobre_otro_pedido_no_cuenta(northwind: Any) -> None:
+    """La respuesta anterior ofreció un cupón por otro pedido demorado (NW-4521): la devolución de
+    NW-4528 igual trae sus alternativas (visto en la demo, decisión 107)."""
+    case_id = _case(northwind, "emily")
+    with tenant_scope(northwind.conn, northwind.seed.tenant_id):
+        northwind.conn.execute(
+            "insert into case_messages (tenant_id, case_id, role, text) values (%s, %s, 'agent',"
+            " %s)",
+            (northwind.seed.tenant_id, case_id,
+             "Order NW-4521 is late. I can offer a 10% coupon or free express shipping."),
+        )  # fmt: skip
+    first = _run(northwind, case_id, "iniciar_reembolso", {"order_id": "NW-4528", "amount": 213},
                  "emily")  # fmt: skip
     assert first.status == "denied" and first.reason == RETENTION_REASON

@@ -45,7 +45,8 @@ Con el modelo real gratis (Groq), los primeros 8 casos del nivel a encontraron t
 5. El cliente tuvo que volver a decir que no, y mientras tanto el agente le había dicho "needs a quick review" sin que existiera ninguna solicitud.
 
 **Decisión.**
-- Si la respuesta anterior del agente en el mismo caso ya nombró una de las alternativas aprobadas, la retención se da por hecha y el pedido sigue. Si supera el umbral, va a aprobación humana.
+- Si la respuesta anterior del agente en el mismo caso ya nombró una de las alternativas aprobadas **para el mismo pedido** (el número del pedido está en esa respuesta), la retención se da por hecha y el pedido sigue. Si supera el umbral, va a aprobación humana.
+- **Una oferta sobre otro pedido no cuenta.** Lo detectó el CI con la demo de Northwind: un cupón ofrecido por el pedido demorado NW-4521 salteaba la retención del reembolso de NW-4528.
 - **Cómo se reconoce cada alternativa:** cambio, cupón, envío express o crédito, con patrones en castellano y en inglés (`_ALTERNATIVE_WORDS`).
 - **Si la respuesta anterior no nombra ninguna,** la primera llamada sigue trayendo las alternativas, como antes.
 

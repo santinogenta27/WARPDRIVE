@@ -48,7 +48,12 @@ _ALTERNATIVE_WORDS = {
 }
 
 
-def _offered_in_text(text: str, offered: list[str]) -> bool:
+def _offered_in_text(text: str, offered: list[str], key: str = "") -> bool:
+    """La respuesta nombra una alternativa aprobada y habla del mismo recurso: una oferta sobre
+    otro pedido de la conversación no cuenta (visto en la demo de Northwind)."""
+    number = re.sub(r"\D", "", key.split("=", 1)[-1]) if key else ""
+    if not number or number not in re.sub(r"[^\d\s]", " ", text).split():
+        return False
     return any(
         pattern.search(text) for name, pattern in _ALTERNATIVE_WORDS.items() if name in offered
     )
@@ -306,7 +311,7 @@ class Guardian:
             return None  # ya se ofrecieron y el cliente insiste: sigue
         # El agente ya las ofreció en su respuesta anterior y el cliente igual insiste: no se le
         # pregunta dos veces (Hito QA 3, decisión 107). Queda registrada como ofrecida.
-        if last and _offered_in_text(str(last[0]), offered):
+        if last and _offered_in_text(str(last[0]), offered, key):
             return None
         return GuardDecision(
             "denied",
