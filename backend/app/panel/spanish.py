@@ -969,6 +969,39 @@ PHRASES: dict[str, str] = {
     "Stuck on any step?": "¿Te trabaste en algún paso?",
     "Stuck? We help you for free.": "¿Te trabaste? Te ayudamos gratis.",
     "Talk to our team on WhatsApp": "Hablá con nuestro equipo por WhatsApp",
+    # Go live: pedidos y WhatsApp (decisión 105)
+    "Optional extras": "Extras opcionales",
+    "Orders and sales": "Pedidos y ventas",
+    "So your agent can tell customers where their order is and apply your offers. Without it, "
+    "your agent still answers about products and policies.": (
+        "Para que tu agente les diga a los clientes dónde está su pedido y aplique tus ofertas. "
+        "Sin esto, igual responde sobre productos y políticas."
+    ),
+    "Connect with one click": "Conectar con un clic",
+    "Connect Tiendanube with one click": "Conectar Tiendanube con un clic",
+    "Shopify asks you to approve our app and brings you back here, connected.": (
+        "Shopify te pide aprobar nuestra app y te trae de vuelta acá, ya conectado."
+    ),
+    "Tiendanube asks you to approve our app and brings you back here, connected.": (
+        "Tiendanube te pide aprobar nuestra app y te trae de vuelta acá, ya conectado."
+    ),
+    "Our team connects it for you": "Nuestro equipo lo conecta por vos",
+    "Our team connects it for you: it takes us a few minutes and you only approve it once in "
+    "your store.": (
+        "Nuestro equipo lo conecta por vos: nos lleva unos minutos y vos solo lo aprobás una vez "
+        "en tu tienda."
+    ),
+    "The same agent answers on your WhatsApp number.": (
+        "El mismo agente atiende en tu número de WhatsApp."
+    ),
+    "In your pilot, our team connects WhatsApp for you. Meta (the company behind WhatsApp) asks "
+    "for a few technical steps; we do them with you.": (
+        "En tu piloto, nuestro equipo conecta WhatsApp por vos. Meta (la empresa de WhatsApp) pide "
+        "unos pasos técnicos; los hacemos con vos."
+    ),
+    "Ask our team to connect WhatsApp": "Pedirle a nuestro equipo que conecte WhatsApp",
+    "I'll do it myself": "Lo hago yo",
+    "(technical).": "(técnico).",
 }
 
 

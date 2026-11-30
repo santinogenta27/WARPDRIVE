@@ -1075,19 +1075,31 @@ def test_system(request: Request, form: Form, deps: Deps) -> Response:
         return _back("deploy", error=str(error))
 
 
-def _tested(conn: Any, ctx: Ctx, deps: PanelDeps, connected: bool = False) -> Response:
-    """Prueba la conexión y vuelve a Deploy. Si pasó, los dominios de la tienda se suman a los
-    del chat; si no, la pantalla dice qué falta y qué hacer (decisión 086)."""
+def _tested(
+    conn: Any, ctx: Ctx, deps: PanelDeps, connected: bool = False, back: str = "deploy"
+) -> Response:
+    """Prueba la conexión y vuelve a Deploy (o al asistente, decisión 105). Si pasó, los dominios
+    de la tienda se suman a los del chat; si no, la pantalla dice qué falta y qué hacer
+    (decisión 086)."""
     result = system.test_connection(conn, ctx.tenant_id, client_factory=deps.client_factory)
     if not result["ok"]:
         # El diagnóstico completo se ve en el paso 1; acá, el aviso.
         found = deploy.explain(result, deploy.platform_of(system.load(conn, ctx.tenant_id)))
-        return _back("deploy", error=f"{found.what}\n{found.todo}" if found else "")
+        return _back(back, error=f"{found.what}\n{found.todo}" if found else "")
     added = deploy.add_store_domains(conn, ctx.tenant_id, result)
+    if back == "go-live":
+        name = {"shopify": "Shopify", "tiendanube": "Tiendanube"}.get(
+            deploy.platform_of(system.load(conn, ctx.tenant_id)), "Your store"
+        )
+        return _back(
+            back,
+            ok=f"{name} is connected. Next, choose what your agent can do with orders in "
+            "Agent → Actions.",
+        )
     done = "Store connected." if connected else "Connection test passed."
     if added:
         done += f" We added {', '.join(added)} to your chat's allowed domains."
-    return _back("deploy", ok=f"{done} You can now use your real store.")
+    return _back(back, ok=f"{done} You can now use your real store.")
 
 
 @router.post("/configuracion/sistema/plataforma")
@@ -1125,6 +1137,7 @@ def connect_platform(request: Request, form: Form, deps: Deps) -> Response:
 
 
 OAUTH_COOKIE = "shopify_oauth"
+OAUTH_BACK = "shopify_oauth_back"
 OAUTH_PATH = "/panel/configuracion/sistema/shopify"
 
 
@@ -1147,6 +1160,12 @@ def install_shopify(request: Request, form: Form, deps: Deps) -> Response:
     response = RedirectResponse(
         shopify_auth.authorize_url(shop, app_keys[0], callback, state), status_code=303
     )
+    # Desde el asistente "Go live" (decisión 105), la vuelta regresa a él.
+    if form.get("volver") == "go-live":
+        response.set_cookie(
+            OAUTH_BACK, "go-live", max_age=shopify_auth.STATE_SECONDS, path=OAUTH_PATH,
+            httponly=True, samesite="lax",
+        )  # fmt: skip
     response.set_cookie(
         OAUTH_COOKIE,
         state,
@@ -1168,10 +1187,11 @@ def shopify_callback(request: Request, deps: Deps) -> Response:
         return ctx
     params = dict(request.query_params)
     app_keys = shopify_auth.app_credentials()
+    back = "go-live" if request.cookies.get(OAUTH_BACK) == "go-live" else "deploy"
 
     def fail(message: str, *, used: bool = False) -> Response:
         # Un callback falso no borra la cookie: no puede cortar una instalación en curso.
-        response = _back("deploy", error=message)
+        response = _back(back, error=message)
         if used:
             response.delete_cookie(OAUTH_COOKIE, path=OAUTH_PATH)
         return response
@@ -1203,7 +1223,13 @@ def shopify_callback(request: Request, deps: Deps) -> Response:
     except (ValueError, httpx.HTTPError) as error:
         message = str(error) if isinstance(error, ValueError) else "Shopify no respondió."
         return fail(message, used=True)
-    response = _back("deploy", ok="Tienda conectada. Probá la conexión y aprobá sus acciones.")
+    if back == "go-live":
+        # Desde el asistente, se prueba en el momento y se suman los dominios (decisión 105).
+        with deps.connection() as conn:
+            response = _tested(conn, ctx, deps, connected=True, back=back)
+        response.delete_cookie(OAUTH_BACK, path=OAUTH_PATH)
+    else:
+        response = _back("deploy", ok="Tienda conectada. Probá la conexión y aprobá sus acciones.")
     response.delete_cookie(OAUTH_COOKIE, path=OAUTH_PATH)
     return response
 

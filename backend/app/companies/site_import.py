@@ -86,6 +86,7 @@ class Imported:
     platform: str  # shopify, tiendanube, woocommerce, wix, … u "other"
     products: int
     pages: int
+    shop: str = ""  # la dirección *.myshopify.com, para conectar con un clic (decisión 105)
 
     @property
     def platform_name(self) -> str:
@@ -166,7 +167,8 @@ def run(
     host = urlsplit(start).hostname or domain
     widget.add_domains(conn, tenant_id, sorted(sources.hosts_of(host)))
     platform = found.platform if found.platform != "other" else (site.platform if site else "")
-    imported = Imported(start, domain, platform or "other", len(products), pages)
+    shop = shopify_shop(site.markup) if site else ""
+    imported = Imported(start, domain, platform or "other", len(products), pages, shop)
     with tenant_scope(conn, tenant_id):
         conn.execute(
             "update tenants set settings = settings || jsonb_build_object(%s::text, %s::jsonb)"
@@ -180,6 +182,7 @@ def run(
                         "platform": imported.platform,
                         "products": imported.products,
                         "pages": imported.pages,
+                        "shop": imported.shop,
                         "at": time.time(),
                     }
                 ),
@@ -203,7 +206,20 @@ def load(conn: psycopg.Connection, tenant_id: uuid.UUID) -> Imported | None:
         str(data.get("platform") or "other"),
         int(data.get("products") or 0),
         int(data.get("pages") or 0),
+        str(data.get("shop") or ""),
     )
+
+
+SHOPIFY_SHOP = re.compile(
+    r"""(?:Shopify\.shop\s*=\s*|["']myshopify_domain["']\s*:\s*)["']([a-z0-9][a-z0-9-]*\.myshopify\.com)["']""",
+    re.I,
+)
+
+
+def shopify_shop(markup: str) -> str:
+    """La dirección *.myshopify.com que publican los temas de Shopify en la portada."""
+    found = SHOPIFY_SHOP.search(markup[:400_000])
+    return found.group(1).lower() if found else ""
 
 
 def topics(conn: psycopg.Connection, tenant_id: uuid.UUID) -> dict[str, bool]:
