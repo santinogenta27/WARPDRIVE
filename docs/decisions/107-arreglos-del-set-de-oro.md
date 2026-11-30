@@ -56,3 +56,21 @@ Con el modelo real gratis (Groq), los primeros 8 casos del nivel a encontraron t
 
 - Visto en la auditoría con lepou.com.ar: la prueba gratis muestra los primeros 10 mientras arma y deja el resto para después.
 - En Go live la carga ya es un job: se leen hasta 150, con un plazo de 90 s.
+
+## 4. Un catálogo grande tapaba a las políticas cortas en la búsqueda
+
+**Qué pasaba.**
+
+- **Con Gemini, en Death Wish Coffee:** "I didn't like the coffee. Can I get a refund?" trajo los 5 fragmentos del catálogo (40 cafés) y ninguno de la política de reembolsos. El agente derivó.
+- **La búsqueda híbrida** fusionaba las dos listas y se quedaba con los 5 primeros, sin límite por documento.
+
+**Decisión.**
+
+- **Tope de 3 fragmentos por documento** entre los 5 (`MAX_PER_SOURCE`) cuando hay candidatos de otros documentos.
+- **Si no hay otros,** los lugares se completan en el orden de la fusión, como antes.
+
+**Medido con embeddings reales (Gemini) después del cambio:**
+
+- `rag_recall.py`: recall@1 y recall@5 de 23/23.
+- `knowledge_recall.py`: recall@5 de 46/46.
+- Evals simulados de Acme y Northwind: sin regresiones.

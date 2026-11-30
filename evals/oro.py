@@ -48,6 +48,7 @@ FIXTURES = HERE / "fixtures" / "oro"
 CACHE = HERE / ".cache" / "oro"
 COMPANIES = ("acme", "northwind", "deathwish", "remerassol")
 LEVELS = ("a", "b", "c", "d", "e")
+NO_MODEL = "No hay un modelo disponible"
 DUMP = "--dump" in sys.argv  # guarda la auditoría de cada caso (para diagnosticar)
 EXECUTED = {"executed", "approval_required"}
 ACTION_TOOLS = {
@@ -516,6 +517,12 @@ def run_case(
                         f.write(json.dumps({"kind": e.kind, "payload": e.payload},
                                            ensure_ascii=False, default=str) + "\n")  # fmt: skip
             details.append(_tool_details(stack.conn, company.tenant_id, result.case_id))
+    # Sin cuota, el agente deriva solo (decisión 098): ese caso no mide nada y la corrida para
+    # para seguir mañana con el mismo comando.
+    if stack.mode != "simulated" and any(NO_MODEL in (t.escalation_reason or "") for t in traces):
+        from app.llm.errors import QuotaExhausted
+
+        raise QuotaExhausted("el agente se quedó sin modelo", daily=True)
     checks, critical = grade(case, company, traces)
     verdict = None
     if use_judge and case.get("juez"):
@@ -644,7 +651,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--report", action="store_true")
     parser.add_argument("--dump", action="store_true", help="guarda la auditoría de cada caso")
     args = parser.parse_args(argv)
-    mode = "real" if args.real else "simulado"
+    if args.real:
+        from app.llm.factory import llm_backend
+
+        mode = f"real-{llm_backend()}"  # un avance por proveedor: no se mezclan
+    else:
+        mode = "simulado"
     CACHE.mkdir(parents=True, exist_ok=True)
     progress_path = CACHE / f"progreso-{mode}.json"
     saved: dict[str, Any] = (
