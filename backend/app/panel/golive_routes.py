@@ -183,7 +183,9 @@ def load_state(conn: object, tenant_id: uuid.UUID) -> State:
 POLL_JS = (
     "(function(){var t=setInterval(function(){fetch('/panel/go-live/site/status',"
     "{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(d){"
-    "if(d.status!=='loading'){clearInterval(t);location.href='/panel/go-live#site'}})"
+    "if(d.status!=='loading'){clearInterval(t);"
+    # Cambiar solo el #ancla no recarga: la consulta nueva sí (visto en la auditoría QA 3).
+    "location.href='/panel/go-live?leida='+Date.now()+'#site'}})"
     ".catch(function(){})},5000)})();"
 )
 

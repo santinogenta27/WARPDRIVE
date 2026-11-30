@@ -185,6 +185,8 @@ def test_la_web_se_lee_en_segundo_plano_con_el_avance(world: World) -> None:
     assert job is not None and job[0]["url"] == "https://remerasol.example/"
     reading = world.client.get("/panel/go-live").text
     assert "Reading" in step(reading, "site") and "/panel/go-live/site/status" in reading
+    # Al terminar recarga de verdad (con otra consulta), no solo cambia el ancla.
+    assert "location.href='/panel/go-live?leida='+Date.now()" in reading
     assert world.client.get("/panel/go-live/site/status").json() == {"status": "loading"}
     # Si falla, lo dice en simple con la salida a WhatsApp, y se puede volver a probar.
     monkeypatch_error = site_import.ImportError_("Your website didn't let us in.")
