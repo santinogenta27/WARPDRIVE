@@ -128,9 +128,13 @@ def add_store_domains(
 
 
 # -- revisar la instalación ----------------------------------------------------------------------
+PASSWORD_PAGE = re.compile(r"""<form[^>]+action=["'](?:https?://[^"']+)?/password["']""", re.I)
+
+
 @dataclass(frozen=True)
 class InstallCheck:
-    status: str  # "loaded", "found", "linked", "missing", "no_domains" o "unreachable"
+    # "loaded", "found", "linked", "password", "missing", "no_domains" o "unreachable"
+    status: str
     domain: str = ""
 
 
@@ -162,6 +166,9 @@ def check_install(
         except (httpx.HTTPError, net.UnsafeURL, net.ResponseTooLarge, ValueError):
             continue
         reached = reached or domain
+        # La tienda con contraseña (Shopify antes de abrir): nadie ve el chat todavía (106).
+        if PASSWORD_PAGE.search(page[:200_000]):
+            return InstallCheck("password", domain)
         if pattern.search(page):
             return InstallCheck("found", domain)
         if link.search(page):

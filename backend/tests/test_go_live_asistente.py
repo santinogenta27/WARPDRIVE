@@ -161,8 +161,47 @@ def visible(markup: str) -> str:
 
 
 def paste_site(world: World, address: str = "remerasol.example") -> httpx.Response:
+    """Pega la dirección y corre la lectura encolada, como el worker de la API."""
     page = world.client.get("/panel/go-live").text
-    return world.client.post("/panel/go-live/site", data={"csrf": csrf(page), "sitio": address})
+    done = world.client.post("/panel/go-live/site", data={"csrf": csrf(page), "sitio": address})
+    found = site_import.progress(world.conn, world.tenant)
+    if found.status != "loading":
+        return done
+    assert "We&#x27;re reading your website" in done.text or "reading" in done.text
+    site_import.process(world.conn, world.tenant, found.url, world.stack.embedder, "en")
+    return world.client.get("/panel/go-live")
+
+
+def test_la_web_se_lee_en_segundo_plano_con_el_avance(world: World) -> None:
+    page = world.client.get("/panel/go-live").text
+    world.client.post(
+        "/panel/go-live/site", data={"csrf": csrf(page), "sitio": "remerasol.example"}
+    )
+    with tenant_scope(world.conn, world.tenant):
+        job = world.conn.execute(
+            "select payload from jobs where kind = %s order by created_at desc limit 1",
+            (site_import.JOB_KIND,),
+        ).fetchone()
+    assert job is not None and job[0]["url"] == "https://remerasol.example/"
+    reading = world.client.get("/panel/go-live").text
+    assert "Reading" in step(reading, "site") and "/panel/go-live/site/status" in reading
+    assert world.client.get("/panel/go-live/site/status").json() == {"status": "loading"}
+    # Si falla, lo dice en simple con la salida a WhatsApp, y se puede volver a probar.
+    monkeypatch_error = site_import.ImportError_("Your website didn't let us in.")
+
+    def broken(*_: object, **__: object) -> None:
+        raise monkeypatch_error
+
+    original = site_import.run
+    site_import.run = broken  # type: ignore[assignment]
+    try:
+        site_import.process(
+            world.conn, world.tenant, "https://remerasol.example/", world.stack.embedder, "en"
+        )
+    finally:
+        site_import.run = original  # type: ignore[assignment]
+    failed = step(world.client.get("/panel/go-live").text, "site")
+    assert "let us in" in failed and WHATSAPP in failed and 'name="sitio"' in failed
 
 
 def test_cinco_pasos_en_orden_con_lo_que_falta_y_lo_que_sigue(world: World) -> None:

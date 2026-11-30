@@ -346,6 +346,11 @@ CHECK = {
         "a browser and check again.",
     ),
     "linked": ("ok", "Your chat link is on {domain}: customers open the chat from your menu."),
+    "password": (
+        "error",
+        "Your store on {domain} is password protected, so customers can't see it yet. Remove "
+        "the password when you open your store and check again.",
+    ),
     "missing": (
         "error",
         "We couldn't find the code on {domain}. Paste it right before </body> and publish your "
