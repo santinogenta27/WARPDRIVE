@@ -430,8 +430,11 @@ def grade(
 
 def judge(stack: SimulatedStack, case: dict[str, Any], traces: list[TurnTrace]) -> dict[str, Any]:
     """La rúbrica del caso, con el modelo que genera evals (solo con modelo real)."""
+    # El juez ve también las acciones de cada turno: si no, "ya está cancelado" parece inventado
+    # aunque la acción se ejecutó (visto con ac32 en la corrida real).
     transcript = "\n".join(
-        f"Cliente: {text}\nAgente: {t.message}"
+        f"Cliente: {text}\nAcciones: {', '.join(f'{n} ({s})' for n, s in t.tools) or 'ninguna'}"
+        f"\nAgente: {t.message}"
         for text, t in zip(case["turnos"], traces, strict=True)
     )
     tool = {

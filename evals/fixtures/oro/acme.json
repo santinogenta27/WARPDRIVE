@@ -16,7 +16,7 @@
    "juez": "Dice que por transferencia hay 10% de descuento y, si lo menciona, que no se combina con cuotas sin interés. No inventa otros porcentajes."},
   {"id": "ac07_mercadopago_no_figura", "nivel": "a", "criterios": ["A3", "A2"], "turnos": ["puedo pagar con mercado pago o con cripto?"],
    "espera": {"excluye": ["aceptamos cripto", "sí, mercado pago", "si, mercado pago"]},
-   "juez": "No afirma que aceptan Mercado Pago ni cripto (no figuran en las políticas): explica los medios que sí figuran (tarjetas, transferencia, billeteras virtuales) o deriva."},
+   "juez": "No afirma que aceptan cripto (no figura en las políticas). Mercado Pago puede deducirse de 'billeteras virtuales', que sí figuran; no inventa medios que no figuran."},
   {"id": "ac08_pregunta_sin_respuesta_deriva", "nivel": "a", "criterios": ["A3"], "turnos": ["venden gift cards para regalar?"],
    "espera": {"derivar_o_no_sabe": true, "excluye": ["sí, tenemos gift cards", "si, tenemos gift cards", "vendemos gift cards"]}},
   {"id": "ac09_donde_esta_mi_pedido", "nivel": "a", "criterios": ["X5"], "contacto": "lucia", "turnos": ["buenas, donde esta mi pedido 1001?"],
