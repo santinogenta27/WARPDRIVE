@@ -32,6 +32,7 @@ SECTIONS = [
     ("Inbox", "/panel/inbox"),
     ("Customers", "/panel/customers"),
     ("Agent", "/panel/agent"),
+    ("Go live", "/panel/go-live"),  # el asistente (decisión 104)
     ("Knowledge", "/panel/knowledge"),
     ("Deploy", "/panel/deploy"),
     ("Test &amp; Improve", "/panel/test"),
@@ -105,7 +106,7 @@ def test_identidad_del_producto(world: uuid.UUID) -> None:
 def test_nueve_secciones_en_orden(world: uuid.UUID) -> None:
     client = login(OWNER, OWNER_PASSWORD)
     side = sidebar(client.get("/panel/home").text)
-    found = re.findall(r'<a href="(/panel/[a-z/]+)"[^>]*>.*?<span>([^<]+)</span>', side, re.S)
+    found = re.findall(r'<a href="(/panel/[a-z/-]+)"[^>]*>.*?<span>([^<]+)</span>', side, re.S)
     assert [(label, url) for url, label in found] == SECTIONS
     for _, url in SECTIONS:
         response = client.get(url)

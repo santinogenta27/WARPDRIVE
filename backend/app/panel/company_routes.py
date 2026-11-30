@@ -706,16 +706,18 @@ def save_rules(request: Request, form: Form, deps: Deps) -> Response:
     if isinstance(ctx, Response):
         return ctx
     days = ",".join(str(n) for n in range(1, 8) if form.get(f"dia_{n}") == "si")
+    # Desde el asistente "Go live" (decisión 104) se vuelve a él.
+    back = "go-live" if form.get("volver") == "go-live" else "agent"
     try:
         hours = (
             rules.parse_hours(days, form.get("desde", ""), form.get("hasta", "")) if days else None
         )
         handoff = rules.parse_handoff_email(form.get("derivar_a", ""))
     except rules.RulesError as error:
-        return _back("agent", error=str(error))
+        return _back(back, error=str(error))
     with deps.connection() as conn:
         rules.save(conn, ctx.tenant_id, hours, handoff)
-    return _back("agent", ok="Reglas de atención guardadas.")
+    return _back(back, ok="Reglas de atención guardadas.")
 
 
 @router.post("/configuracion/ventas")

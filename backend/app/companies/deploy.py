@@ -130,7 +130,7 @@ def add_store_domains(
 # -- revisar la instalación ----------------------------------------------------------------------
 @dataclass(frozen=True)
 class InstallCheck:
-    status: str  # "loaded", "found", "missing", "no_domains" o "unreachable"
+    status: str  # "loaded", "found", "linked", "missing", "no_domains" o "unreachable"
     domain: str = ""
 
 
@@ -153,6 +153,8 @@ def check_install(
         return InstallCheck("no_domains")
     get = fetch or _fetch
     pattern = re.compile(rf'data-chat=["\']{re.escape(slug)}["\']')
+    # Un link a la página del chat (el botón "Chat with us" del menú, decisión 104).
+    link = re.compile(rf'href=["\'][^"\']*/c/{re.escape(slug)}["\'/?#]')
     reached = ""
     for domain in domains:
         try:
@@ -162,6 +164,8 @@ def check_install(
         reached = reached or domain
         if pattern.search(page):
             return InstallCheck("found", domain)
+        if link.search(page):
+            return InstallCheck("linked", domain)
     return InstallCheck("missing", reached) if reached else InstallCheck("unreachable", domains[0])
 
 

@@ -1,0 +1,606 @@
+"""Go live: el asistente paso a paso para un cliente no técnico (Hito QA 3, decisión 104).
+
+Cinco pasos, siempre en el mismo orden, con un check verde en cada uno, en qué paso está,
+cuánto falta y qué sigue:
+
+1. Tu tienda o tu web: pega la dirección y se cargan solos productos, páginas y políticas.
+2. Lo que el agente sabe: qué encontramos de lo que más preguntan y pegar lo que falta.
+3. Reglas: horario del equipo y a quién avisar.
+4. Probarlo: el chat de prueba y el chequeo antes de salir (una simulación corta).
+5. Instalarlo: el código, la guía de su plataforma, comprobar la instalación y salir en vivo.
+
+Sin jerga: donde hace falta un término, un "What's this?" de una línea. Si algo falla, el aviso
+lo dice en simple y ofrece hablar con el equipo por WhatsApp. Cada paso se marca solo, con lo que
+la empresa ya hizo; nunca con una casilla a mano.
+"""
+
+import uuid
+from dataclasses import dataclass
+
+from fastapi import APIRouter, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import HTMLResponse, Response
+
+from app import i18n
+from app.channels.web import widget
+from app.companies import deploy, first_steps, go_live, knowledge, rules, site_import
+from app.companies.create import chat_slug
+from app.db.connection import tenant_scope
+from app.panel import golive_guides as guides
+from app.panel.agent_forms import FORM_CSS, rules_html
+from app.panel.company_routes import _back, _csrf, _public_url, head
+from app.panel.html import esc, page, toast_text
+from app.panel.live_routes import check_reason
+from app.panel.routes import Ctx, Deps, Form, PanelDeps, enter
+from app.simulation import runner as simulation
+
+router = APIRouter(prefix="/panel", include_in_schema=False)
+
+WHATSAPP_TEAM = "https://wa.me/5491128492480"
+CHECK_SIZE = 6  # clientes del chequeo antes de salir (3 corridas cada uno)
+# (clave, título, qué se hace, minutos estimados)
+STEPS = [
+    ("site", "Your store or website", "Paste your website's address. We load the rest.", 2),
+    ("knows", "What your agent knows", "Check what we found and add what's missing.", 3),
+    ("rules", "Rules", "Your team's hours and who gets notified.", 2),
+    ("try", "Try it", "Chat with your agent like a customer would.", 4),
+    ("install", "Install", "Add the chat to your website and go live.", 5),
+]
+TITLES = {key: title for key, title, _, _ in STEPS}
+
+CSS = """<style>
+.gprogress{display:flex;gap:6px;margin:4px 0 6px}.gprogress span{flex:1;height:6px;
+border-radius:4px;background:var(--sunken)}.gprogress span.done{background:var(--ok)}
+.gprogress span.current{background:var(--accent)}
+.gsum{display:flex;gap:14px;flex-wrap:wrap;align-items:baseline;margin-bottom:14px}
+.gstep{padding:0;overflow:hidden}.gstep>header{display:flex;gap:12px;align-items:center;
+padding:16px 18px}.gstep>header .num{width:30px;height:30px;border-radius:50%;flex:none;
+display:grid;place-items:center;font-weight:700;font-size:14px;background:var(--sunken);
+color:var(--muted)}.gstep.done>header .num{background:var(--ok);color:#fff}
+.gstep.current{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.gstep.current>header .num{background:var(--accent);color:#fff}
+.gstep>header h2{margin:0;font-size:16px}.gstep>header p{margin:2px 0 0}
+.gstep>.body{padding:0 18px 18px 60px}.gstep.done>.body.closed{display:none}
+@media (max-width:640px){.gstep>.body{padding:0 16px 16px}}
+.topics{list-style:none;padding:0;margin:8px 0}.topics>li{padding:8px 0;
+border-top:1px solid var(--line)}.mark{display:inline-grid;place-items:center;width:20px;
+height:20px;border-radius:50%;font-size:12px;font-weight:700;margin-right:6px}
+.mark.ok{background:var(--ok);color:#fff}.mark.miss{background:var(--warn-soft,#fdecc8);
+color:var(--warn,#8a5a00)}
+details.whatis{display:inline-block;margin-left:6px}details.whatis>summary{display:inline;
+cursor:pointer;color:var(--accent);font-size:13px}details.whatis>p{margin:6px 0;font-size:13px}
+.snippet{display:flex;gap:8px;align-items:stretch;flex-wrap:wrap}.snippet pre{flex:1;margin:0;
+min-width:0;white-space:pre-wrap;word-break:break-all}
+ol.guide{padding-left:22px;margin:8px 0}ol.guide li{margin:8px 0}
+.choice{border:1px solid var(--line);border-radius:10px;margin-top:8px}.choice>summary{
+padding:10px 14px;font-weight:600;cursor:pointer}.choice>.inner{padding:0 14px 12px}
+.help-team{margin-top:8px}
+</style>"""
+COPY_JS = (
+    "(function(){var b=document.getElementById('copy-snippet');if(!b)return;"
+    "b.addEventListener('click',function(){var p=document.getElementById('snippet');"
+    "(navigator.clipboard?navigator.clipboard.writeText(p.textContent):Promise.reject())"
+    ".then(function(){b.textContent=b.getAttribute('data-done')},function(){"
+    "var r=document.createRange();r.selectNodeContents(p);var s=getSelection();"
+    "s.removeAllRanges();s.addRange(r)})})})();"
+)
+
+
+def whatis(text: str) -> str:
+    """Un término técnico explicado en una línea, solo si el cliente lo pide."""
+    return f'<details class="whatis"><summary>What\'s this?</summary><p>{text}</p></details>'
+
+
+def team_link() -> str:
+    return (
+        f'<a class="btn" href="{WHATSAPP_TEAM}" target="_blank" rel="noopener">'
+        "Talk to our team on WhatsApp</a>"
+    )
+
+
+def notice(request: Request) -> str:
+    """El aviso del último cambio. Un error dice qué pasó en simple y ofrece hablar con el
+    equipo (decisión 104)."""
+    ok, error = request.query_params.get("ok"), request.query_params.get("error")
+    if error:
+        lines = "".join(f"<div>{esc(line)}</div>" for line in error[:600].split("\n") if line)
+        return (
+            f'<div class="card alert" role="alert">{lines}<div class="help-team">'
+            f'<span class="muted small">Stuck? We help you for free.</span> {team_link()}'
+            "</div></div>"
+        )
+    warning = request.query_params.get("aviso")
+    shown = toast_text(ok[:400]) if ok else ""
+    return shown + (f'<div class="card alert">{esc(warning[:1200])}</div>' if warning else "")
+
+
+# -- el estado de cada paso ----------------------------------------------------------------------
+@dataclass(frozen=True)
+class State:
+    imported: site_import.Imported | None
+    has_site: bool
+    documents: int
+    topics: dict[str, bool]
+    rules_saved: bool
+    tried: bool
+    readiness: go_live.Readiness
+    check: simulation.Run | None
+    slug: str
+    installed: str
+    language: str
+
+    @property
+    def done(self) -> dict[str, bool]:
+        return {
+            "site": self.imported is not None or self.has_site,
+            "knows": self.documents > 0,
+            "rules": self.rules_saved,
+            "try": self.tried and self.readiness.ready,
+            "install": self.readiness.live,
+        }
+
+    @property
+    def current(self) -> str:
+        return next((key for key, *_ in STEPS if not self.done[key]), "")
+
+
+def load_state(conn: object, tenant_id: uuid.UUID) -> State:
+    import psycopg
+
+    assert isinstance(conn, psycopg.Connection)
+    flags = {s.key: s.done for s in first_steps.steps(conn, tenant_id)}
+    with tenant_scope(conn, tenant_id):
+        row = conn.execute("select count(*) from documents where status = 'ready'").fetchone()
+    return State(
+        imported=site_import.load(conn, tenant_id),
+        has_site=knowledge.site(conn, tenant_id) is not None,
+        documents=int(row[0]) if row else 0,
+        topics=site_import.topics(conn, tenant_id),
+        rules_saved=flags.get("reglas", False),
+        tried=flags.get("playground", False),
+        readiness=go_live.readiness(conn, tenant_id),
+        check=simulation.latest(conn, tenant_id),
+        slug=chat_slug(conn, tenant_id) or "",
+        installed=first_steps.widget_seen(conn, tenant_id),
+        language=i18n.tenant_language(conn, tenant_id),
+    )
+
+
+# -- cada paso ------------------------------------------------------------------------------------
+def _site_body(ctx: Ctx, state: State) -> str:
+    found = state.imported
+    form = f"""<form method="post" action="/panel/go-live/site" class="row"
+ style="align-items:flex-end">{_csrf(ctx)}<div class="grow"><label for="sitio">Your website's
+ address</label><input id="sitio" name="sitio" required placeholder="yourstore.com"
+ value="{esc(found.url if found else "")}" autocomplete="url"></div>
+<button class="primary" type="submit">{"Load it again" if found else "Load my website"}</button>
+</form>
+<p class="help">We read your products, prices, policies and pages. It takes about 30 seconds.
+You don't need to upload anything.</p>"""
+    if found is None:
+        return form
+    kind = f"Your {found.platform_name} store" if found.platform_name else "Your website"
+    return f"""<p><b>{esc(kind)}</b> · <span class="mono">{esc(found.domain)}</span></p>
+<p>{found.products} products · {found.pages} pages</p>
+<p class="muted small">Your agent learned them. We read your website again every week so it
+stays up to date.</p>
+<details class="choice"><summary>Use another address</summary><div class="inner">{form}
+</div></details>"""
+
+
+def _knows_body(ctx: Ctx, state: State) -> str:
+    if not state.documents:
+        return """<p class="muted">Load your website in step 1 and you'll see here what your
+agent learned. You can also <a href="/panel/knowledge">upload files</a> (policies, FAQs, a price
+list).</p>"""
+    items = []
+    for key, name, _ in site_import.TOPICS:
+        if state.topics.get(key):
+            items.append(f'<li><span class="mark ok" aria-label="Found">✓</span>{esc(name)}</li>')
+            continue
+        items.append(
+            f"""<li><span class="mark miss" aria-label="Missing">!</span>{esc(name)}
+<span class="muted small">— we didn't find it. Customers ask about this often.</span>
+<details class="choice"><summary>Paste it here</summary><div class="inner">
+<form method="post" action="/panel/go-live/knowledge">{_csrf(ctx)}
+<input type="hidden" name="tema" value="{key}">
+<label for="texto-{key}">Your {esc(name.lower())} in your own words</label>
+<textarea id="texto-{key}" name="texto" required minlength="20"
+ placeholder="{esc(guides.PASTE_EXAMPLES[key])}"></textarea>
+<button class="primary" type="submit">Save</button></form></div></details></li>"""
+        )
+    products = (
+        f"{state.imported.products} products and {state.imported.pages} pages from your website"
+        if state.imported
+        else f"{state.documents} documents"
+    )
+    return f"""<p>Your agent knows {esc(products)}. It only answers with this: if something
+isn't here, it says so and passes the customer to your team.</p>
+<p class="small"><b>What customers ask about most:</b></p><ul class="topics">{"".join(items)}</ul>
+<p class="small"><a href="/panel/knowledge">See everything it knows or upload files</a></p>"""
+
+
+def _rules_body(ctx: Ctx, conn: object) -> str:
+    import psycopg
+
+    assert isinstance(conn, psycopg.Connection)
+    form = rules_html(ctx.csrf, rules.load(conn, ctx.tenant_id))
+    form = form.replace('<div class="card"><form', "<div><form", 1).replace(
+        '<input type="hidden" name="csrf"',
+        '<input type="hidden" name="volver" value="go-live"><input type="hidden" name="csrf"',
+        1,
+    )
+    return FORM_CSS + form
+
+
+def _check_html(ctx: Ctx, state: State) -> str:
+    run = state.check
+    ready = state.readiness
+    status = ""
+    if run is not None and run.status in ("queued", "running"):
+        status = (
+            '<p class="small"><span class="badge warn">Running</span> We\'re chatting with '
+            f"{run.size} pretend customers. It takes about 5 minutes: you can keep going.</p>"
+        )
+    elif ready.ready:
+        status = (
+            '<p class="small"><span class="badge ok">Passed</span> '
+            f"{(ready.resolution or 0):.0%} of the conversations went well.</p>"
+        )
+    elif run is not None and run.status == "failed":
+        status = (
+            '<p class="small"><span class="badge bad">Didn\'t finish</span> The check '
+            "stopped before the end. Run it again.</p>"
+        )
+    reasons = ""
+    if not ready.ready and ready.resolution is not None:
+        reason = check_reason(ready) if ready.source == "check" else (
+            f"Your readiness report estimates {ready.resolution:.0%} and the minimum is "
+            f"{ready.threshold:.0%}: check it in Test → Readiness."
+        )  # fmt: skip
+        reasons = f"<li>{esc(reason)}</li>"
+    busy = run is not None and run.status in ("queued", "running")
+    button = (
+        ""
+        if busy
+        else f"""<form method="post" action="/panel/go-live/check">{_csrf(ctx)}
+<button class="{"" if ready.ready else "primary"}" type="submit">Run the pre-launch check</button>
+</form>"""
+    )
+    return f"""<h3>Pre-launch check</h3>
+<p class="small">Before your agent talks to real customers, we test it with {CHECK_SIZE} pretend
+customers built from what it knows, three times each. To go live, at least
+{ready.threshold:.0%} of them must go well.{
+        whatis(
+            "A simulation: our system plays upset, confused or hurried customers and a reviewer "
+            "grades every answer. Nothing reaches your real customers or your store."
+        )
+    }</p>{status}{f'<ul class="small">{reasons}</ul>' if reasons else ""}{button}
+<p class="small"><a href="/panel/test/simulations">See each conversation</a></p>"""
+
+
+def _try_body(ctx: Ctx, state: State) -> str:
+    if not state.documents:
+        return '<p class="muted">First load your website in step 1.</p>'
+    asks = guides.try_questions(state)
+    return f"""<p class="small">Write to your agent like a customer. Try these:</p>
+<ul class="small">{"".join(f"<li>{esc(q)}</li>" for q in asks)}</ul>
+<iframe src="/panel/probar" title="Try your agent" loading="lazy" style="width:100%;height:520px;
+border:1px solid var(--line);border-radius:12px;background:var(--surface)"></iframe>
+{_check_html(ctx, state)}"""
+
+
+def _install_body(ctx: Ctx, request: Request, state: State) -> str:
+    if not state.slug:
+        return '<p class="muted">This company has no website chat.</p>'
+    code = widget.snippet(_public_url(request), state.slug)
+    chat_link = f"{_public_url(request)}/c/{state.slug}"
+    platform = state.imported.platform if state.imported else ""
+    first = guides.guide_key(platform)
+    ordered = [first] + [k for k, _ in guides.NAMES if k != first]
+    names = dict(guides.NAMES)
+    tabs = "".join(
+        f"""<details class="choice"{" open" if key == first else ""}><summary>{esc(names[key])}
+</summary><div class="inner">{guides.guide(key, chat_link)}</div></details>"""
+        for key in ordered
+    )
+    developer = f"""<details class="choice"><summary>Send these instructions to my developer
+</summary><div class="inner"><form method="post" action="/panel/go-live/developer">{_csrf(ctx)}
+<label for="dev-email">Your developer's email</label>
+<input id="dev-email" name="email" type="email" required placeholder="name@agency.com">
+<p class="help">We send them your code and the exact steps for your store, with a copy to
+you.</p><button type="submit">Send instructions</button></form></div></details>"""
+    if state.installed:
+        installed = (
+            f'<p><span class="mark ok">✓</span><b>Installed:</b> the chat showed up on '
+            f"{esc(state.installed)}.</p>"
+        )
+    else:
+        installed = ""
+    ready = state.readiness
+    if ready.live:
+        live = """<p><span class="badge ok">Live</span> Your agent is answering customers on
+your website. You can pause it any time in <a href="/panel/deploy#live">Deploy</a>.</p>"""
+    else:
+        disabled = "" if ready.ready else " disabled"
+        why = (
+            ""
+            if ready.ready
+            else '<p class="muted small">Go live opens when the pre-launch check in step 4 '
+            "passes.</p>"
+        )
+        live = f"""<form method="post" action="/panel/salir-en-vivo">{_csrf(ctx)}
+<input type="hidden" name="activo" value="si"><input type="hidden" name="volver"
+ value="/panel/go-live"><button class="primary" type="submit"{disabled}>Go live</button></form>
+{why}<p class="muted small">Until you go live, the chat stays hidden on your website: only you
+see it here.</p>"""
+    return f"""<h3>1. Copy your code</h3>
+<div class="snippet"><pre id="snippet" class="mono">{esc(code)}</pre>
+<button type="button" id="copy-snippet" data-done="Copied">Copy code</button></div>
+<p class="help">It's one line. It only adds the chat bubble: it doesn't change anything else on
+your website.</p>
+<h3>2. Paste it in your store</h3>{tabs}{developer}
+<h3>3. Check it</h3>{installed}
+<form method="post" action="/panel/go-live/check-install" class="row">{_csrf(ctx)}
+<button type="submit">Check my installation</button></form>
+<h3>4. Go live</h3>{live}<script>{COPY_JS}</script>"""
+
+
+def _section(number: int, key: str, state: State, body: str) -> str:
+    _, title, lead, minutes = STEPS[number - 1]
+    done = state.done[key]
+    kind = "done" if done else "current" if key == state.current else "todo"
+    mark = "✓" if done else str(number)
+    badge = (
+        '<span class="badge ok">Done</span>'
+        if done
+        else '<span class="badge warn">You are here</span>'
+        if kind == "current"
+        else f'<span class="muted small">About {minutes} min</span>'
+    )
+    # Un paso hecho queda cerrado; se abre para cambiarlo.
+    if done and key != state.current:
+        content = f"""<details><summary class="small">See or change</summary>{body}</details>"""
+    else:
+        content = body
+    return f"""<section class="card gstep {kind}" id="{key}" aria-labelledby="{key}-title">
+<header><span class="num" aria-hidden="true">{mark}</span><div class="grow">
+<h2 id="{key}-title"><span class="muted">{number}.</span> {esc(title)}</h2>
+<p class="muted small">{esc(lead)}</p></div>{badge}</header>
+<div class="body">{content}</div></section>"""
+
+
+def _summary(state: State) -> str:
+    done = state.done
+    left = sum(minutes for key, _, _, minutes in STEPS if not done[key])
+    bars = "".join(
+        f'<span class="{"done" if done[key] else "current" if key == state.current else ""}">'
+        "</span>"
+        for key, *_ in STEPS
+    )
+    current = state.current
+    if not current:
+        where = "<b>All done: your agent is live.</b>"
+    else:
+        number = [key for key, *_ in STEPS].index(current) + 1
+        after = [key for key, *_ in STEPS][number:]
+        upcoming = next((k for k in after if not done[k]), "")
+        following = f" · Next: {TITLES[upcoming]}" if upcoming else ""
+        where = (
+            f"<b>Step {number} of 5</b> · {TITLES[current]} · About {left} minutes left{following}"
+        )
+    return f"""<div class="gprogress" aria-hidden="true">{bars}</div>
+<p class="gsum">{where}</p>"""
+
+
+@router.get("/go-live", response_class=HTMLResponse)
+def golive_page(request: Request, deps: Deps) -> Response:
+    ctx = enter(request, deps)
+    if isinstance(ctx, Response):
+        return ctx
+    with deps.connection() as conn:
+        state = load_state(conn, ctx.tenant_id)
+        rules_body = _rules_body(ctx, conn)
+    bodies = {
+        "site": _site_body(ctx, state),
+        "knows": _knows_body(ctx, state),
+        "rules": rules_body,
+        "try": _try_body(ctx, state),
+        "install": _install_body(ctx, request, state),
+    }
+    steps = "".join(
+        _section(number, key, state, bodies[key]) for number, (key, *_) in enumerate(STEPS, 1)
+    )
+    lead = "Five steps to have your agent answering on your website. We guide you through each one."
+    body = f"""{CSS}{head("Go live", lead)}{_summary(state)}{notice(request)}{steps}
+<p class="muted small">Stuck on any step? {team_link()}</p>"""
+    return HTMLResponse(page("Go live", body, active="golive", session=ctx.session))
+
+
+# -- acciones -------------------------------------------------------------------------------------
+@router.post("/go-live/site")
+async def load_site(request: Request, form: Form, deps: Deps) -> Response:
+    ctx = enter(request, deps, form)
+    if isinstance(ctx, Response):
+        return ctx
+    address = form.get("sitio", "")
+
+    def run() -> site_import.Imported:
+        with deps.connection() as conn:
+            language = i18n.tenant_language(conn, ctx.tenant_id)
+            return site_import.run(
+                conn, ctx.tenant_id, address, deps.embedder(conn), language=language
+            )
+
+    try:
+        found = await run_in_threadpool(run)
+    except site_import.ImportError_ as error:
+        return _back("go-live", error=str(error))
+    except Exception:  # noqa: BLE001 — los embeddings o la base: se informa en simple
+        return _back(
+            "go-live",
+            error="Something went wrong while loading your website. Try again in a minute.",
+        )
+    kind = f"your {found.platform_name} store" if found.platform_name else "your website"
+    return _back(
+        "go-live",
+        ok=f"We found {kind}: {found.products} products and {found.pages} pages.",
+    )
+
+
+@router.post("/go-live/knowledge")
+async def paste_knowledge(request: Request, form: Form, deps: Deps) -> Response:
+    ctx = enter(request, deps, form)
+    if isinstance(ctx, Response):
+        return ctx
+
+    def run() -> None:
+        with deps.connection() as conn:
+            site_import.paste(
+                conn, ctx.tenant_id, form.get("tema", ""), form.get("texto", ""),
+                deps.embedder(conn),
+            )  # fmt: skip
+
+    try:
+        await run_in_threadpool(run)
+    except site_import.ImportError_ as error:
+        return _back("go-live", error=str(error))
+    return _back("go-live", ok="Saved. Your agent knows it now.")
+
+
+@router.post("/go-live/check")
+def run_check(request: Request, form: Form, deps: Deps) -> Response:
+    ctx = enter(request, deps, form)
+    if isinstance(ctx, Response):
+        return ctx
+    _start_check(deps, ctx)
+    return _back("go-live", ok="The pre-launch check started. It takes about 5 minutes.")
+
+
+def _start_check(deps: PanelDeps, ctx: Ctx) -> None:
+    with deps.connection() as conn:
+        latest = simulation.latest(conn, ctx.tenant_id)
+        if latest is None or latest.status not in ("queued", "running"):
+            simulation.request(conn, ctx.tenant_id, requested_by=ctx.session.email, size=CHECK_SIZE)
+    deps.kick_worker()
+
+
+DEVELOPER_DAILY = 5  # emails al programador por empresa y por día
+
+
+def developer_email(company: str, platform: str, code: str, chat_link: str, check: str) -> str:
+    """Las instrucciones en texto plano, para el que le maneja la web a la empresa."""
+    import re
+
+    steps = re.sub(r"<li>", "\n- ", guides.guide(guides.guide_key(platform), chat_link))
+    steps = re.sub(r"<[^>]+>", "", steps)
+    steps = re.sub(r"\n\s*\n+", "\n\n", steps).strip()
+    return f"""Hi,
+
+{company} is adding its customer support chat to its website and asked us to send you the
+instructions.
+
+1. Add this line at the end of every page of the website, right before the closing body tag
+(it loads the chat bubble asynchronously and doesn't change anything else):
+
+{code}
+
+2. The steps for their platform:
+
+{steps}
+
+3. The chat only loads on the company's website domains. If the site is on a domain that is not
+{chat_link.split("/c/")[0]} or the store's own domain, ask them to add it in Deploy → Allowed
+domains.
+
+4. When it's done, they can confirm it from their dashboard ({check}) with "Check my
+installation".
+
+The chat page, if you prefer a link instead of the bubble: {chat_link}
+
+Thanks!
+Enterprise Data AI
+"""
+
+
+@router.post("/go-live/developer")
+def send_developer(request: Request, form: Form, deps: Deps) -> Response:
+    import re
+    import time
+
+    from psycopg.types.json import Jsonb
+
+    from app.mailer import Email
+
+    ctx = enter(request, deps, form)
+    if isinstance(ctx, Response):
+        return ctx
+    to = form.get("email", "").strip().lower()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", to) or len(to) > 200:
+        return _back("go-live", error="That email doesn't look right. Check it and try again.")
+    now = time.time()
+    with deps.connection() as conn, tenant_scope(conn, ctx.tenant_id):
+        row = conn.execute(
+            "select name, coalesce(settings -> 'developer_sent', '[]') from tenants where id = %s",
+            (ctx.tenant_id,),
+        ).fetchone()
+        assert row is not None
+        recent = [t for t in row[1] if isinstance(t, (int, float)) and now - t < 86400]
+        if len(recent) >= DEVELOPER_DAILY:
+            return _back(
+                "go-live",
+                error="You already sent the instructions 5 times today. Try again tomorrow.",
+            )
+        conn.execute(
+            "update tenants set settings = settings || jsonb_build_object('developer_sent',"
+            " %s::jsonb) where id = %s",
+            (Jsonb([*recent, now]), ctx.tenant_id),
+        )
+        state = load_state(conn, ctx.tenant_id)
+    base = _public_url(request)
+    body = developer_email(
+        str(row[0]),
+        state.imported.platform if state.imported else "",
+        widget.snippet(base, state.slug),
+        f"{base}/c/{state.slug}",
+        f"{base}/panel/go-live",
+    )
+    subject = f"How to add the {row[0]} chat to the website"
+    mailer = deps.mailer()
+    mailer.send(Email(to=to, subject=subject, body=body))
+    if ctx.session.email and ctx.session.email != to:
+        mailer.send(Email(to=ctx.session.email, subject=f"Copy: {subject}", body=body))
+    return _back("go-live", ok=f"Sent to {to}, with a copy to you.")
+
+
+INSTALL = {
+    "loaded": ("ok", "Done! Your chat showed up on {domain}."),
+    "linked": ("ok", "Done! Your Chat with us link is on {domain}."),
+    "found": (
+        "warning",
+        "We found your code on {domain}, but the chat hasn't opened there yet. Open your website "
+        "once in your browser and check again.",
+    ),
+    "missing": (
+        "error",
+        "We opened {domain} but your code isn't there yet.\nFollow the steps for your store, "
+        "click Save or Publish, and check again.",
+    ),
+    "unreachable": ("error", "We couldn't open {domain}.\nCheck that your website is online."),
+    "no_domains": ("error", "First load your website in step 1."),
+}
+
+
+@router.post("/go-live/check-install")
+async def check_install(request: Request, form: Form, deps: Deps) -> Response:
+    ctx = enter(request, deps, form)
+    if isinstance(ctx, Response):
+        return ctx
+
+    def run() -> deploy.InstallCheck:
+        with deps.connection() as conn:
+            return deploy.check_install(conn, ctx.tenant_id, chat_slug(conn, ctx.tenant_id) or "")
+
+    result = await run_in_threadpool(run)
+    kind, text = INSTALL[result.status]
+    return _back("go-live", **{kind: text.format(domain=result.domain)})

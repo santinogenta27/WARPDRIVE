@@ -345,6 +345,7 @@ CHECK = {
         "We found the code on {domain}, but the chat hasn't loaded there yet. Open your site in "
         "a browser and check again.",
     ),
+    "linked": ("ok", "Your chat link is on {domain}: customers open the chat from your menu."),
     "missing": (
         "error",
         "We couldn't find the code on {domain}. Paste it right before </body> and publish your "
