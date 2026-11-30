@@ -23,8 +23,11 @@ from fastapi.responses import HTMLResponse, Response
 
 from app import i18n
 from app.channels.web import widget
+from app.channels.whatsapp import selfservice as whatsapp
+from app.companies import connection as system
 from app.companies import deploy, first_steps, go_live, knowledge, rules, site_import
 from app.companies.create import chat_slug
+from app.connectors import platforms, shopify_auth, tiendanube_auth
 from app.db.connection import tenant_scope
 from app.panel import golive_guides as guides
 from app.panel.agent_forms import FORM_CSS, rules_html
@@ -401,6 +404,10 @@ def golive_page(request: Request, deps: Deps) -> Response:
     with deps.connection() as conn:
         state = load_state(conn, ctx.tenant_id)
         rules_body = _rules_body(ctx, conn)
+        store = system.load(conn, ctx.tenant_id)
+        connected = deploy.platform_of(store) if store and store.base_url else ""
+        setup = whatsapp.load(conn, ctx.tenant_id)
+        whatsapp_on = bool(setup and setup.status == "active")
     bodies = {
         "site": _site_body(ctx, state),
         "knows": _knows_body(ctx, state),
@@ -413,6 +420,7 @@ def golive_page(request: Request, deps: Deps) -> Response:
     )
     lead = "Five steps to have your agent answering on your website. We guide you through each one."
     body = f"""{CSS}{head("Go live", lead)}{_summary(state)}{notice(request)}{steps}
+{_extras(ctx, state, connected, whatsapp_on)}
 <p class="muted small">Stuck on any step? {team_link()}</p>"""
     return HTMLResponse(page("Go live", body, active="golive", session=ctx.session))
 
@@ -604,3 +612,179 @@ async def check_install(request: Request, form: Form, deps: Deps) -> Response:
     result = await run_in_threadpool(run)
     kind, text = INSTALL[result.status]
     return _back("go-live", **{kind: text.format(domain=result.domain)})
+
+
+# -- extras: pedidos y WhatsApp (decisión 105) ----------------------------------------------------
+HELP_TOPICS = {
+    "store": "connect their store for orders and sales",
+    "whatsapp": "connect WhatsApp",
+    "install": "install the chat on their website",
+}
+
+
+def _extras(ctx: Ctx, state: State, connected: str, whatsapp_on: bool) -> str:
+    platform = state.imported.platform if state.imported else ""
+
+    def ask(topic: str, label: str) -> str:
+        return f"""<form method="post" action="/panel/go-live/help">{_csrf(ctx)}
+<input type="hidden" name="tema" value="{topic}"><button type="submit">{label}</button></form>"""
+
+    if connected:
+        name = {"shopify": "Shopify", "tiendanube": "Tiendanube"}.get(connected, "Your system")
+        store = f"""<p><span class="mark ok">✓</span><b>{name} is connected.</b> Choose what your
+agent can do in <a href="/panel/agent/actions">Agent → Actions</a>.</p>"""
+    elif platform == "shopify" and shopify_auth.app_credentials():
+        shop = state.imported.shop if state.imported else ""
+        field = (
+            f'<input type="hidden" name="tienda" value="{esc(shop)}">'
+            if shop
+            else '<label for="shop">Your Shopify address</label><input id="shop" name="tienda" '
+            'required placeholder="yourstore.myshopify.com">'
+        )
+        store = f"""<form method="post" action="/panel/configuracion/sistema/shopify/instalar">
+{_csrf(ctx)}<input type="hidden" name="volver" value="go-live">{field}
+<button class="primary" type="submit">Connect with one click</button></form>
+<p class="help">Shopify asks you to approve our app and brings you back here, connected.</p>"""
+    elif tiendanube_auth.app_credentials() and platform in ("tiendanube", "other", ""):
+        store = f"""<form method="post" action="/panel/go-live/tiendanube">{_csrf(ctx)}
+<button class="primary" type="submit">Connect Tiendanube with one click</button></form>
+<p class="help">Tiendanube asks you to approve our app and brings you back here, connected.</p>"""
+    else:
+        store = f"""<p class="small">Our team connects it for you: it takes us a few minutes and
+you only approve it once in your store.</p>{ask("store", "Our team connects it for you")}"""
+    if whatsapp_on:
+        chat = '<p><span class="mark ok">✓</span><b>WhatsApp is connected.</b></p>'
+    else:
+        chat = f"""<p class="small">In your pilot, our team connects WhatsApp for you. Meta (the
+company behind WhatsApp) asks for a few technical steps; we do them with you.</p>
+{ask("whatsapp", "Ask our team to connect WhatsApp")}
+<p class="small"><a href="/panel/deploy#whatsapp">I'll do it myself</a> (technical).</p>"""
+    return f"""<section class="card" id="extras" aria-labelledby="extras-title">
+<h2 id="extras-title" style="margin-top:0">Optional extras</h2>
+<h3>Orders and sales</h3><p class="small">So your agent can tell customers where their order
+is and apply your offers. Without it, your agent still answers about products and policies.</p>
+{store}<h3>WhatsApp</h3><p class="small">The same agent answers on your WhatsApp number.</p>
+{chat}</section>"""
+
+
+HELP_SECONDS = 86400  # un aviso por tema cada 24 h
+
+
+@router.post("/go-live/help")
+def ask_team(request: Request, form: Form, deps: Deps) -> Response:
+    """Avisa al operador por email que la empresa pide ayuda con un tema (decisión 105)."""
+    import time
+
+    from psycopg.types.json import Jsonb
+
+    from app.mailer import Email
+    from app.panel import auth
+
+    ctx = enter(request, deps, form)
+    if isinstance(ctx, Response):
+        return ctx
+    topic = form.get("tema", "")
+    if topic not in HELP_TOPICS:
+        return _back("go-live", error="Choose what you need help with.")
+    now = time.time()
+    with deps.connection() as conn:
+        with tenant_scope(conn, ctx.tenant_id):
+            row = conn.execute(
+                "select name, coalesce(settings -> 'help_requests', '{}') from tenants"
+                " where id = %s",
+                (ctx.tenant_id,),
+            ).fetchone()
+            assert row is not None
+            asked = dict(row[1])
+            fresh = now - float(asked.get(topic) or 0) >= HELP_SECONDS
+            if fresh:
+                asked[topic] = now
+                conn.execute(
+                    "update tenants set settings = settings || jsonb_build_object("
+                    "'help_requests', %s::jsonb) where id = %s",
+                    (Jsonb(asked), ctx.tenant_id),
+                )
+        state = load_state(conn, ctx.tenant_id)
+    operator = auth.operator_email()
+    if fresh and operator:
+        site = state.imported
+        body = (
+            f"{row[0]} asks our team to {HELP_TOPICS[topic]}.\n\n"
+            f"Who asked: {ctx.session.email}\n"
+            f"Website: {site.url if site else '(not loaded yet)'}\n"
+            f"Platform: {(site.platform_name or site.platform) if site else '-'}\n"
+            f"Shopify address: {(site.shop or '-') if site else '-'}\n\n"
+            "Reply to them within the day. Guides: docs/instalacion.md and docs/whatsapp.md.\n"
+        )
+        subject = f"{row[0]} asks for help: {HELP_TOPICS[topic]}"
+        if topic == "whatsapp":
+            subject = f"{row[0]} asks our team to connect WhatsApp"
+        deps.mailer().send(Email(to=operator, subject=subject, body=body))
+    return _back(
+        "go-live",
+        ok=f"We let our team know. We'll write to you within the day at {ctx.session.email}.",
+    )
+
+
+TN_COOKIE = "tiendanube_oauth"
+TN_PATH = "/panel/configuracion/sistema/tiendanube"
+
+
+@router.post("/go-live/tiendanube")
+def tiendanube_start(request: Request, form: Form, deps: Deps) -> Response:
+    """Lleva a Tiendanube para aprobar la app de la plataforma (decisión 105)."""
+    from fastapi.responses import RedirectResponse
+
+    ctx = enter(request, deps, form)
+    if isinstance(ctx, Response):
+        return ctx
+    keys = tiendanube_auth.app_credentials()
+    if keys is None:
+        return _back("go-live", error="Connecting Tiendanube with one click isn't ready yet.")
+    state = tiendanube_auth.make_state(ctx.tenant_id)
+    response = RedirectResponse(tiendanube_auth.authorize_url(keys[0], state), status_code=303)
+    response.set_cookie(
+        TN_COOKIE, state, max_age=tiendanube_auth.STATE_SECONDS, path=TN_PATH, httponly=True,
+        secure=_public_url(request).startswith("https"), samesite="lax",
+    )  # fmt: skip
+    return response
+
+
+@router.get("/configuracion/sistema/tiendanube/callback")
+def tiendanube_callback(request: Request, deps: Deps) -> Response:
+    """La vuelta de Tiendanube: el state firmado, de esta empresa y el mismo de la cookie. Recién
+    ahí se cambia el código por el token, se conecta y se prueba."""
+    import hmac
+
+    from app.panel.company_routes import _tested
+
+    ctx = enter(request, deps)
+    if isinstance(ctx, Response):
+        return ctx
+    keys = tiendanube_auth.app_credentials()
+    state = request.query_params.get("state", "")
+    claims = tiendanube_auth.read_state(state)
+    cookie = request.cookies.get(TN_COOKIE, "")
+    if (
+        keys is None
+        or claims is None
+        or claims.get("t") != str(ctx.tenant_id)
+        or not cookie
+        or not hmac.compare_digest(cookie, state)
+    ):
+        # Una vuelta falsa no borra la cookie: no corta una conexión en curso.
+        return _back("go-live", error="The connection expired or didn't start here. Try again.")
+    try:
+        store, token = tiendanube_auth.exchange_code(
+            request.query_params.get("code", ""), *keys, transport=platforms.UPSTREAM
+        )
+        with deps.connection() as conn:
+            platforms.connect(conn, ctx.tenant_id, "tiendanube", store, token)
+            response = _tested(conn, ctx, deps, connected=True, back="go-live")
+    except (ValueError, Exception) as error:  # noqa: BLE001 — se informa en simple
+        message = str(error) if isinstance(error, tiendanube_auth.TokenError) else (
+            "Tiendanube didn't answer. Try again in a minute."
+        )  # fmt: skip
+        response = _back("go-live", error=message)
+    response.delete_cookie(TN_COOKIE, path=TN_PATH)
+    return response

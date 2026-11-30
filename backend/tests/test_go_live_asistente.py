@@ -22,7 +22,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
-from simulated.stack import SimulatedStack, build_simulated_stack
+from simulated.stack import RecordingMailer, SimulatedStack, build_simulated_stack
 
 from app.channels.web import widget
 from app.companies import go_live, knowledge, site_import
@@ -65,7 +65,8 @@ def fake_store() -> httpx.Client:
     """Una tienda Shopify simulada: la portada y su catálogo público."""
     routes: dict[str, Any] = {
         "/": '<html><head><link href="https://cdn.shopify.com/x.css"><title>Remeras Sol</title>'
-        "</head><body><p>Remeras de algodón hechas en Argentina.</p></body></html>",
+        '</head><body><script>Shopify.shop = "remerasol.myshopify.com";</script>'
+        "<p>Remeras de algodón hechas en Argentina.</p></body></html>",
         "/meta.json": {"name": "Remeras Sol", "currency": "ARS"},
         "/products.json": {"products": [_product(n) for n in range(3)]},
     }
@@ -109,6 +110,7 @@ class World:
     stack: SimulatedStack
     tenant: uuid.UUID
     client: TestClient
+    mailer: RecordingMailer
 
 
 @pytest.fixture
@@ -121,17 +123,19 @@ def world(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> Iterator
     auth._failures.clear()
     stack = build_simulated_stack(conn)
     company = create_company(conn, "Remeras Sol", OWNER, PASSWORD)
+    mailer = RecordingMailer()
     app.dependency_overrides[panel_deps] = lambda: PanelDeps(
         connection=lambda: nullcontext(conn),
         tenant_id=stack.seed.tenant_id,
         guardian=lambda c, t: stack.agent._guardian,
         embedder=lambda c: stack.embedder,
         kick_worker=lambda: None,
+        mailer=lambda: mailer,
     )
     client = TestClient(app, base_url="https://app.example")
     assert client.post("/panel/login", data={"email": OWNER, "password": PASSWORD}).is_success
     try:
-        yield World(conn, stack, company.tenant_id, client)
+        yield World(conn, stack, company.tenant_id, client, mailer)
     finally:
         app.dependency_overrides.clear()
 
