@@ -179,8 +179,9 @@ def test_la_web_se_lee_en_segundo_plano_con_el_avance(world: World) -> None:
     )
     with tenant_scope(world.conn, world.tenant):
         job = world.conn.execute(
-            "select payload from jobs where kind = %s order by created_at desc limit 1",
-            (site_import.JOB_KIND,),
+            "select payload from jobs where kind = %s and payload ->> 'tenant_id' = %s"
+            " order by created_at desc limit 1",
+            (site_import.JOB_KIND, str(world.tenant)),
         ).fetchone()
     assert job is not None and job[0]["url"] == "https://remerasol.example/"
     reading = world.client.get("/panel/go-live").text
