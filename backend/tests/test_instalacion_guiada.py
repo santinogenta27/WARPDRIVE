@@ -105,3 +105,15 @@ def test_tienda_con_contrasena(world: World, monkeypatch: pytest.MonkeyPatch) ->
     text = _check(world)
     assert "password protected" in text
     assert "https://wa.me/5491128492480" in text
+
+
+def test_los_colores_del_asistente_existen_en_el_panel() -> None:
+    """En la auditoría QA 3 el número de cada botón de "Where to click" no se veía: el CSS usaba
+    `--accent`, que el panel no define (es `--brand`)."""
+    from pathlib import Path
+
+    from app.panel import golive_routes, html
+
+    defined = set(re.findall(r"(--[a-z-]+):", Path(html.__file__).read_text("utf-8")))
+    used = re.findall(r"var\((--[a-z-]+)\)", golive_routes.CSS)  # sin respaldo
+    assert used and set(used) <= defined, set(used) - defined

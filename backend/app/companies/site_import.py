@@ -35,7 +35,7 @@ from app.trial.sources import SiteError
 
 CATALOG_SOURCE = "catalogo_del_sitio"
 PASTED_PREFIX = "pegado:"
-CATALOG_SECONDS = 25.0
+CATALOG_SECONDS = 90.0  # en segundo plano (job): alcanza para 150 páginas de producto
 SETTINGS_KEY = "site"
 PLATFORM_NAMES = {
     "shopify": "Shopify",
@@ -139,8 +139,14 @@ def run(
         except SiteError as error:
             if error.code != "blocked":
                 raise ImportError_(_message(error.code)) from error
+        # Ya corre en segundo plano: por sitemap se leen todos, no solo los primeros 10 que la
+        # prueba gratis muestra mientras arma (visto con una Tiendanube en la auditoría QA 3).
         found = sources.read_catalog(
-            client, url, site=site, deadline=time.monotonic() + CATALOG_SECONDS
+            client,
+            url,
+            site=site,
+            deadline=time.monotonic() + CATALOG_SECONDS,
+            first=sources.MAX_PRODUCTS,
         )
     finally:
         client.close()

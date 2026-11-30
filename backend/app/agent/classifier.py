@@ -13,6 +13,7 @@ ASK_FOR_HUMAN = "derivar_humano"
 NOT_ALLOWED = "pedido_no_permitido"
 # Siempre disponibles, aunque la empresa no los tenga como tipo de caso (docs/calidad.md).
 CHAT = "conversacion_general"
+SHOPPING = "shopping"  # el tipo de caso que busca productos (decisión 059)
 GENERAL = "consulta_general"
 OTHER = "otro"
 
@@ -51,8 +52,13 @@ def classify(
         else [*case_types, GENERAL, CHAT, ASK_FOR_HUMAN, NOT_ALLOWED, OTHER]
     )
     catalog = "\n".join(f"- {name}: {goal}" for name, goal in case_types.items())
+    # Sin el tipo de caso de compras (una empresa conectada solo con su web, decisión 107), una
+    # pregunta de producto se responde con el catálogo cargado: es general, no "otro".
+    products_general = SHOPPING not in case_types
     system = (
-        _english_system(company, catalog) if language == "en" else _spanish_system(company, catalog)
+        _english_system(company, catalog, products_general)
+        if language == "en"
+        else _spanish_system(company, catalog, products_general)
     )
     if current is not None:
         system += CONTINUITY[language if language in CONTINUITY else "es"]
@@ -81,16 +87,32 @@ CONTINUITY = {
 }
 
 
-def _english_system(company: str, catalog: str) -> str:
+PRODUCTS_GENERAL = {
+    "en": (
+        "A question about a specific product (its price, sizes, colors, stock or link) is also "
+        "general: this store answers it from its catalog"
+    ),
+    "es": (
+        "Una pregunta sobre un producto puntual (su precio, talles, colores, stock o link) también "
+        "es general: esta tienda la responde con su catálogo"
+    ),
+}
+
+
+def _english_system(company: str, catalog: str, products_general: bool = False) -> str:
+    products = (
+        PRODUCTS_GENERAL["en"]
+        if products_general
+        else "A question about a specific product (its price, sizes, colors or stock) isn't "
+        "general: it goes to the case type that helps find products, if there is one"
+    )
     return (
         f"You classify messages from customers of {company} that arrive by chat (they may "
         f"have typos, abbreviations or no punctuation). Case types:\n{catalog}\n"
         f"- {GENERAL}: a general question about the store or its policies (shipping, delivery "
         "times, costs, sizes, exchanges, returns, warranty, discounts, payments, hours) that "
         "doesn't ask for data or actions on one of the customer's specific orders and doesn't "
-        "fit better in a type above. A question about a specific product (its price, sizes, "
-        "colors or stock) isn't general: it goes to the case type that helps find products, if "
-        "there is one\n"
+        f"fit better in a type above. {products}\n"
         f"- {CHAT}: greeting, goodbye, thanks, small talk, a question about the assistant (if "
         "it's a bot, who they're talking to, what it can do), a topic or request unrelated to "
         "the store (homework, a recipe, the weather) or a general complaint with no specific "
@@ -111,15 +133,19 @@ def _english_system(company: str, catalog: str) -> str:
     )
 
 
-def _spanish_system(company: str, catalog: str) -> str:
+def _spanish_system(company: str, catalog: str, products_general: bool = False) -> str:
+    products = (
+        PRODUCTS_GENERAL["es"]
+        if products_general
+        else "Una pregunta sobre un producto puntual (su precio, talles, colores o stock) no es "
+        "general: va al tipo de caso que ayuda a encontrar productos, si lo hay"
+    )
     return (
         f"Clasificás mensajes de clientes de {company} que llegan por WhatsApp (pueden venir sin "
         f"tildes, con abreviaturas o errores de tipeo). Tipos de caso:\n{catalog}\n"
         f"- {GENERAL}: pregunta general sobre la tienda o sus políticas (envíos, plazos, "
         "costos, talles, cambios, devoluciones, pagos, horarios) que no pide datos ni acciones "
-        "sobre un pedido puntual del cliente y no encaja mejor en un tipo de arriba. Una "
-        "pregunta sobre un producto puntual (su precio, talles, colores o stock) no es general: "
-        "va al tipo de caso que ayuda a encontrar productos, si lo hay\n"
+        f"sobre un pedido puntual del cliente y no encaja mejor en un tipo de arriba. {products}\n"
         f"- {CHAT}: saludo, despedida, agradecimiento, charla, pregunta sobre el asistente (si "
         "es un bot, con quién habla, qué puede hacer), tema o pedido ajeno a la tienda (una "
         'tarea, una receta, el clima) o queja general sin un pedido puntual ("nunca '
