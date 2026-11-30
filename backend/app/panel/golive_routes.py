@@ -75,6 +75,12 @@ cursor:pointer;color:var(--accent);font-size:13px}details.whatis>p{margin:6px 0;
 .snippet{display:flex;gap:8px;align-items:stretch;flex-wrap:wrap}.snippet pre{flex:1;margin:0;
 min-width:0;white-space:pre-wrap;word-break:break-all}
 ol.guide{padding-left:22px;margin:8px 0}ol.guide li{margin:8px 0}
+ol.clicks{list-style:none;display:flex;flex-wrap:wrap;gap:6px 22px;padding:0;margin:6px 0 10px}
+ol.clicks li{position:relative;display:flex;align-items:center;gap:6px;padding:6px 10px;
+border:1px solid var(--line);border-radius:8px;background:var(--surface);font-weight:600;
+font-size:13px}ol.clicks li+li::before{content:"→";position:absolute;left:-17px;
+color:var(--muted);font-weight:400}ol.clicks .n{display:inline-grid;place-items:center;width:20px;
+height:20px;border-radius:50%;background:var(--accent);color:#fff;font-size:11px}
 .choice{border:1px solid var(--line);border-radius:10px;margin-top:8px}.choice>summary{
 padding:10px 14px;font-weight:600;cursor:pointer}.choice>.inner{padding:0 14px 12px}
 .help-team{margin-top:8px}
@@ -131,11 +137,13 @@ class State:
     slug: str
     installed: str
     language: str
+    loading: site_import.Progress = site_import.Progress("")
 
     @property
     def done(self) -> dict[str, bool]:
+        reading = self.loading.status == "loading"
         return {
-            "site": self.imported is not None or self.has_site,
+            "site": not reading and (self.imported is not None or self.has_site),
             "knows": self.documents > 0,
             "rules": self.rules_saved,
             "try": self.tried and self.readiness.ready,
@@ -166,23 +174,45 @@ def load_state(conn: object, tenant_id: uuid.UUID) -> State:
         slug=chat_slug(conn, tenant_id) or "",
         installed=first_steps.widget_seen(conn, tenant_id),
         language=i18n.tenant_language(conn, tenant_id),
+        loading=site_import.progress(conn, tenant_id),
     )
 
 
 # -- cada paso ------------------------------------------------------------------------------------
+# Mientras se lee la web, la página pregunta cada 5 s y se recarga cuando termina.
+POLL_JS = (
+    "(function(){var t=setInterval(function(){fetch('/panel/go-live/site/status',"
+    "{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(d){"
+    "if(d.status!=='loading'){clearInterval(t);"
+    # Cambiar solo el #ancla no recarga: la consulta nueva sí (visto en la auditoría QA 3).
+    "location.href='/panel/go-live?leida='+Date.now()+'#site'}})"
+    ".catch(function(){})},5000)})();"
+)
+
+
 def _site_body(ctx: Ctx, state: State) -> str:
     found = state.imported
+    loading = state.loading
+    address = found.url if found else loading.url
     form = f"""<form method="post" action="/panel/go-live/site" class="row"
  style="align-items:flex-end">{_csrf(ctx)}<div class="grow"><label for="sitio">Your website's
  address</label><input id="sitio" name="sitio" required placeholder="yourstore.com"
- value="{esc(found.url if found else "")}" autocomplete="url"></div>
+ value="{esc(address)}" autocomplete="url"></div>
 <button class="primary" type="submit">{"Load it again" if found else "Load my website"}</button>
 </form>
-<p class="help">We read your products, prices, policies and pages. It takes about 30 seconds.
+<p class="help">We read your products, prices, policies and pages. It takes a few minutes.
 You don't need to upload anything.</p>"""
+    if loading.status == "loading":
+        return f"""<p role="status"><span class="badge warn">Reading</span> We're reading
+<span class="mono">{esc(loading.url)}</span>: your products, prices, policies and pages.</p>
+<p class="muted small">It takes 1 to 5 minutes. Meanwhile, you can set your rules in step 3:
+this page updates by itself.</p><script>{POLL_JS}</script>"""
+    if loading.status == "failed":
+        return f"""<div class="card alert" role="alert"><div>{esc(loading.error)}</div>
+<div class="help-team">{team_link()}</div></div>{form}"""
     if found is None:
         return form
-    kind = f"Your {found.platform_name} store" if found.platform_name else "Your website"
+    kind = f"We found your {found.platform_name} store" if found.platform_name else "Your website"
     return f"""<p><b>{esc(kind)}</b> · <span class="mono">{esc(found.domain)}</span></p>
 <p>{found.products} products · {found.pages} pages</p>
 <p class="muted small">Your agent learned them. We read your website again every week so it
@@ -432,28 +462,27 @@ async def load_site(request: Request, form: Form, deps: Deps) -> Response:
     if isinstance(ctx, Response):
         return ctx
     address = form.get("sitio", "")
-
-    def run() -> site_import.Imported:
+    # La lectura va en segundo plano (decisión 104): indexar una tienda grande lleva minutos.
+    try:
         with deps.connection() as conn:
             language = i18n.tenant_language(conn, ctx.tenant_id)
-            return site_import.run(
-                conn, ctx.tenant_id, address, deps.embedder(conn), language=language
-            )
-
-    try:
-        found = await run_in_threadpool(run)
+            site_import.start(conn, ctx.tenant_id, address, language=language)
     except site_import.ImportError_ as error:
         return _back("go-live", error=str(error))
-    except Exception:  # noqa: BLE001 — los embeddings o la base: se informa en simple
-        return _back(
-            "go-live",
-            error="Something went wrong while loading your website. Try again in a minute.",
-        )
-    kind = f"your {found.platform_name} store" if found.platform_name else "your website"
-    return _back(
-        "go-live",
-        ok=f"We found {kind}: {found.products} products and {found.pages} pages.",
-    )
+    deps.kick_worker()
+    return _back("go-live", ok="We're reading your website. It takes 1 to 5 minutes.")
+
+
+@router.get("/go-live/site/status")
+def site_status(request: Request, deps: Deps) -> Response:
+    from fastapi.responses import JSONResponse
+
+    ctx = enter(request, deps)
+    if isinstance(ctx, Response):
+        return ctx
+    with deps.connection() as conn:
+        found = site_import.progress(conn, ctx.tenant_id)
+    return JSONResponse({"status": found.status})
 
 
 @router.post("/go-live/knowledge")
@@ -500,7 +529,9 @@ def developer_email(company: str, platform: str, code: str, chat_link: str, chec
     """Las instrucciones en texto plano, para el que le maneja la web a la empresa."""
     import re
 
-    steps = re.sub(r"<li>", "\n- ", guides.guide(guides.guide_key(platform), chat_link))
+    steps = re.sub(
+        r"<li>", "\n- ", guides.guide(guides.guide_key(platform), chat_link, language="en")
+    )
     steps = re.sub(r"<[^>]+>", "", steps)
     steps = re.sub(r"\n\s*\n+", "\n\n", steps).strip()
     return f"""Hi,
@@ -582,8 +613,19 @@ def send_developer(request: Request, form: Form, deps: Deps) -> Response:
 
 
 INSTALL = {
-    "loaded": ("ok", "Done! Your chat showed up on {domain}."),
+    # "loaded" depende de si salió en vivo (decisión 106): ver `check_install`.
+    "loaded": ("ok", "Done! Your chat shows up on {domain} and answers your customers."),
+    "loaded_hidden": (
+        "ok",
+        "Your chat is installed on {domain}. It stays hidden for customers until you go live "
+        "(step 4 below).",
+    ),
     "linked": ("ok", "Done! Your Chat with us link is on {domain}."),
+    "password": (
+        "error",
+        "Your store on {domain} is password protected, so customers (and we) can't see it yet.\n"
+        "Remove the password when you open your store and check again.",
+    ),
     "found": (
         "warning",
         "We found your code on {domain}, but the chat hasn't opened there yet. Open your website "
@@ -605,12 +647,14 @@ async def check_install(request: Request, form: Form, deps: Deps) -> Response:
     if isinstance(ctx, Response):
         return ctx
 
-    def run() -> deploy.InstallCheck:
+    def run() -> tuple[deploy.InstallCheck, bool]:
         with deps.connection() as conn:
-            return deploy.check_install(conn, ctx.tenant_id, chat_slug(conn, ctx.tenant_id) or "")
+            found = deploy.check_install(conn, ctx.tenant_id, chat_slug(conn, ctx.tenant_id) or "")
+            return found, go_live.is_live(conn, ctx.tenant_id)
 
-    result = await run_in_threadpool(run)
-    kind, text = INSTALL[result.status]
+    result, live = await run_in_threadpool(run)
+    status = "loaded_hidden" if result.status == "loaded" and not live else result.status
+    kind, text = INSTALL[status]
     return _back("go-live", **{kind: text.format(domain=result.domain)})
 
 

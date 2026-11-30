@@ -110,6 +110,7 @@ MESSAGES = {
     "it for you.",
     "empty": "We opened your website but found no text or products to read. Our team can load "
     "it for you.",
+    "slow": "Reading your website took too long. Try again, or our team can load it for you.",
 }
 
 
@@ -177,6 +178,7 @@ def run(
                 SETTINGS_KEY,
                 Jsonb(
                     {
+                        "status": "done",
                         "url": imported.url,
                         "domain": imported.domain,
                         "platform": imported.platform,
@@ -198,7 +200,7 @@ def load(conn: psycopg.Connection, tenant_id: uuid.UUID) -> Imported | None:
             "select settings -> %s from tenants where id = %s", (SETTINGS_KEY, tenant_id)
         ).fetchone()
     data: dict[str, Any] | None = row[0] if row else None
-    if not data:
+    if not data or data.get("status") in ("loading", "failed"):
         return None
     return Imported(
         str(data.get("url") or ""),
@@ -208,6 +210,94 @@ def load(conn: psycopg.Connection, tenant_id: uuid.UUID) -> Imported | None:
         int(data.get("pages") or 0),
         str(data.get("shop") or ""),
     )
+
+
+# -- en segundo plano --------------------------------------------------------------------------
+# Leer una tienda lleva unos 20 s, pero indexar 150 productos y 30 páginas puede llevar minutos con
+# los límites de los embeddings: un pedido web tan largo se corta. Se encola como un job del
+# worker de la API y la pantalla muestra el avance (decisión 104).
+JOB_KIND = "site_import"
+STALE_SECONDS = 20 * 60  # una carga "leyendo" hace más que esto se da por fallida
+
+
+@dataclass(frozen=True)
+class Progress:
+    status: str  # "", "loading", "failed" o "done"
+    url: str = ""
+    error: str = ""
+    seconds: float = 0.0
+
+
+def _save(conn: psycopg.Connection, tenant_id: uuid.UUID, data: dict[str, Any]) -> None:
+    with tenant_scope(conn, tenant_id):
+        conn.execute(
+            "update tenants set settings = settings || jsonb_build_object(%s::text, %s::jsonb)"
+            " where id = %s",
+            (SETTINGS_KEY, Jsonb(data), tenant_id),
+        )
+
+
+def progress(conn: psycopg.Connection, tenant_id: uuid.UUID) -> Progress:
+    with tenant_scope(conn, tenant_id):
+        row = conn.execute(
+            "select settings -> %s from tenants where id = %s", (SETTINGS_KEY, tenant_id)
+        ).fetchone()
+    data: dict[str, Any] = (row[0] if row else None) or {}
+    if not data:
+        return Progress("")
+    status = str(data.get("status") or "done")
+    started = float(data.get("started") or data.get("at") or 0)
+    elapsed = max(0.0, time.time() - started) if started else 0.0
+    if status == "loading" and elapsed > STALE_SECONDS:
+        return Progress("failed", str(data.get("url") or ""), _message("slow"), elapsed)
+    return Progress(status, str(data.get("url") or ""), str(data.get("error") or ""), elapsed)
+
+
+def start(conn: psycopg.Connection, tenant_id: uuid.UUID, raw: str, *, language: str = "en") -> str:
+    """Valida la dirección y encola la carga. Devuelve la dirección normalizada."""
+    from app.jobs.queue import enqueue
+
+    try:
+        url, domain = service.normalize_site(raw, language)
+    except service.TrialError as error:
+        raise ImportError_(_message("site")) from error
+    now = time.time()
+    _save(
+        conn,
+        tenant_id,
+        {"status": "loading", "url": url, "domain": domain, "language": language, "started": now},
+    )
+    enqueue(
+        conn,
+        JOB_KIND,
+        {"tenant_id": str(tenant_id), "url": url, "language": language},
+        idempotency_key=f"{JOB_KIND}:{tenant_id}:{now}",
+        max_attempts=1,
+    )
+    return url
+
+
+def process(
+    conn: psycopg.Connection, tenant_id: uuid.UUID, url: str, embedder: Embedder, language: str
+) -> None:
+    """La carga encolada. Nunca lanza: termina "done" o "failed" con el motivo en simple."""
+    try:
+        run(conn, tenant_id, url, embedder, language=language)
+    except Exception as error:  # noqa: BLE001 — se informa en la pantalla
+        if conn.info.transaction_status == psycopg.pq.TransactionStatus.INERROR:
+            conn.rollback()
+        message = str(error) if isinstance(error, ImportError_) else _message("unreachable")
+        _save(conn, tenant_id, {"status": "failed", "url": url, "error": message})
+
+
+def run_job(conn: psycopg.Connection, job: Any) -> None:
+    from app.llm.client import PostgresUsageRecorder
+    from app.llm.factory import embedder_from_env
+
+    payload = job.payload
+    tenant_id = uuid.UUID(str(payload["tenant_id"]))
+    embedder = embedder_from_env(PostgresUsageRecorder(conn))
+    process(conn, tenant_id, str(payload["url"]), embedder, str(payload.get("language") or "en"))
 
 
 SHOPIFY_SHOP = re.compile(

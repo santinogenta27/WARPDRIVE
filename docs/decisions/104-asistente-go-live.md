@@ -43,7 +43,11 @@ Reúsa las piezas de la prueba gratis (decisión 101) y de Knowledge (decisión 
 4. Agrega el dominio, con y sin `www.`, a los dominios permitidos del chat: el cliente no los escribe.
 5. Guarda en `tenants.settings.site` la plataforma, la cantidad de productos y páginas y qué políticas encontró (envíos, devoluciones, pagos, preguntas frecuentes, contacto).
 
-Corre en el request, en un hilo, como "Find pages" de Knowledge (unos 20 a 40 s). Correrlo de nuevo reemplaza lo anterior sin duplicar: las páginas van por URL y el catálogo por su `source`.
+**Corre en segundo plano**, como un job (`site_import`) del worker de la API. Leer la tienda lleva unos 20 s. Indexar 150 productos y 30 páginas con embeddings gratis llevó más de 4 minutos en la auditoría con deathwishcoffee.com, y un pedido web tan largo se corta.
+
+- Mientras tanto, el paso 1 dice "Reading" y la página se actualiza sola (consulta `/panel/go-live/site/status` cada 5 s). El cliente puede seguir con las reglas.
+- Si falla, explica el motivo en simple y ofrece WhatsApp. Una carga "leyendo" por más de 20 minutos se da por fallida.
+- Correrlo de nuevo reemplaza lo anterior sin duplicar: las páginas van por URL y el catálogo por su `source`.
 
 ### Paso 2: lo que el agente sabe
 

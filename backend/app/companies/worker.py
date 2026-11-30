@@ -26,6 +26,7 @@ IDLE_SECONDS = 600.0
 
 def _handlers() -> dict[str, Handler]:
     """El onboarding y la prueba gratis: su armado y su borrado a los 7 días (decisión 075)."""
+    from app.companies import site_import
     from app.simulation import runner as simulation
     from app.trial import service as trial
 
@@ -35,6 +36,8 @@ def _handlers() -> dict[str, Handler]:
         simulation.JOB_KIND: lambda conn, job: simulation.run_simulation_job(conn, job),
         trial.JOB_KIND: trial.run_build_job,
         trial.EXPIRE_JOB: trial.run_expire_job,
+        # Cargar la web de una empresa desde Go live (decisión 104).
+        site_import.JOB_KIND: site_import.run_job,
     }
 
 
