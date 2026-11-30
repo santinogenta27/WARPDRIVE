@@ -60,6 +60,15 @@ def playground_live(request: Request, deps: Deps, session: str = "") -> Response
     return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
 
+def check_reason(found: go_live.Readiness) -> str:
+    """El chequeo antes de salir no llegó al umbral (decisión 104), en inglés."""
+    return (
+        f"The pre-launch check passed {(found.resolution or 0):.0%} of the conversations and "
+        f"the minimum to go live is {found.threshold:.0%}. Check what failed in Test → "
+        "Simulations, fix it and run the check again."
+    )
+
+
 def readiness_html(ctx: Ctx, found: go_live.Readiness) -> str:
     """La tarjeta del reporte: probar, el umbral y el botón para salir en vivo."""
     en = english.english()
@@ -87,7 +96,12 @@ def readiness_html(ctx: Ctx, found: go_live.Readiness) -> str:
     if en:  # los motivos, en el idioma del panel (decisión 037)
         shown = []
         if found.resolution is None:
-            shown.append("The readiness report is missing: upload your history and run it.")
+            shown.append(
+                "Run the pre-launch check (Go live → Try it), or upload your support history and "
+                "run the readiness report."
+            )
+        elif found.source == "check" and found.resolution < found.threshold:
+            shown.append(check_reason(found))
         elif found.resolution < found.threshold:
             shown.append(
                 f"It would resolve {found.resolution:.0%} on its own; the minimum is "

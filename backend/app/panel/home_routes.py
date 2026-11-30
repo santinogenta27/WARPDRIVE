@@ -129,6 +129,8 @@ def _steps_html(found: list[first_steps.Step]) -> str:
 <div class="row"><h2 id="get-started" class="grow" style="margin:0">Get started</h2>
 <span class="muted small">{done} of {len(found)} done</span></div>
 <p class="muted small" style="margin:4px 0 10px">Your agent goes live when these steps are done.</p>
+<p><a class="btn primary" href="/panel/go-live">Set up step by step</a>
+<span class="muted small">Paste your website and we guide you through the rest.</span></p>
 <div class="track" role="progressbar" aria-valuenow="{percent}" aria-valuemin="0"
  aria-valuemax="100" aria-label="Setup progress"><div class="fill ok"
  style="width:{percent}%"></div></div>
