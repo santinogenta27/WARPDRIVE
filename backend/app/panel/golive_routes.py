@@ -54,14 +54,14 @@ TITLES = {key: title for key, title, _, _ in STEPS}
 CSS = """<style>
 .gprogress{display:flex;gap:6px;margin:4px 0 6px}.gprogress span{flex:1;height:6px;
 border-radius:4px;background:var(--sunken)}.gprogress span.done{background:var(--ok)}
-.gprogress span.current{background:var(--accent)}
+.gprogress span.current{background:var(--brand)}
 .gsum{display:flex;gap:14px;flex-wrap:wrap;align-items:baseline;margin-bottom:14px}
 .gstep{padding:0;overflow:hidden}.gstep>header{display:flex;gap:12px;align-items:center;
 padding:16px 18px}.gstep>header .num{width:30px;height:30px;border-radius:50%;flex:none;
 display:grid;place-items:center;font-weight:700;font-size:14px;background:var(--sunken);
 color:var(--muted)}.gstep.done>header .num{background:var(--ok);color:#fff}
-.gstep.current{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
-.gstep.current>header .num{background:var(--accent);color:#fff}
+.gstep.current{border-color:var(--brand);box-shadow:0 0 0 1px var(--brand)}
+.gstep.current>header .num{background:var(--brand);color:#fff}
 .gstep>header h2{margin:0;font-size:16px}.gstep>header p{margin:2px 0 0}
 .gstep>.body{padding:0 18px 18px 60px}.gstep.done>.body.closed{display:none}
 @media (max-width:640px){.gstep>.body{padding:0 16px 16px}}
@@ -71,7 +71,7 @@ height:20px;border-radius:50%;font-size:12px;font-weight:700;margin-right:6px}
 .mark.ok{background:var(--ok);color:#fff}.mark.miss{background:var(--warn-soft,#fdecc8);
 color:var(--warn,#8a5a00)}
 details.whatis{display:inline-block;margin-left:6px}details.whatis>summary{display:inline;
-cursor:pointer;color:var(--accent);font-size:13px}details.whatis>p{margin:6px 0;font-size:13px}
+cursor:pointer;color:var(--brand);font-size:13px}details.whatis>p{margin:6px 0;font-size:13px}
 .snippet{display:flex;gap:8px;align-items:stretch;flex-wrap:wrap}.snippet pre{flex:1;margin:0;
 min-width:0;white-space:pre-wrap;word-break:break-all}
 ol.guide{padding-left:22px;margin:8px 0}ol.guide li{margin:8px 0}
@@ -80,7 +80,7 @@ ol.clicks li{position:relative;display:flex;align-items:center;gap:6px;padding:6
 border:1px solid var(--line);border-radius:8px;background:var(--surface);font-weight:600;
 font-size:13px}ol.clicks li+li::before{content:"→";position:absolute;left:-17px;
 color:var(--muted);font-weight:400}ol.clicks .n{display:inline-grid;place-items:center;width:20px;
-height:20px;border-radius:50%;background:var(--accent);color:#fff;font-size:11px}
+height:20px;border-radius:50%;background:var(--brand);color:#fff;font-size:11px}
 .choice{border:1px solid var(--line);border-radius:10px;margin-top:8px}.choice>summary{
 padding:10px 14px;font-weight:600;cursor:pointer}.choice>.inner{padding:0 14px 12px}
 .help-team{margin-top:8px}

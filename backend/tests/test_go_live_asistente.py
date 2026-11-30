@@ -337,3 +337,23 @@ def test_sin_jerga_y_con_salida_a_whatsapp_si_falla(world: World) -> None:
     failed = paste_site(world, "esto no es una web")
     assert "open that address. Check that it" in failed.text
     assert WHATSAPP in failed.text and "Talk to our team on WhatsApp" in failed.text
+
+
+def test_una_tienda_por_sitemap_carga_todos_sus_productos(world: World) -> None:
+    """Visto en la auditoría QA 3 con una Tiendanube: solo cargaban los primeros 10 productos del
+    sitemap (lo que la prueba gratis muestra mientras arma). En Go live ya es segundo plano."""
+    from test_prueba_gratis_catalogo import SITE as SHOP
+    from test_prueba_gratis_catalogo import _client, _product_page
+
+    urls = "".join(f"<url><loc>{SHOP}/productos/estampita-{n}/</loc></url>" for n in range(15))
+    routes: dict[str, Any] = {
+        "/": "<html><body><p>Tienda de estampitas, hecha en Tiendanube.</p>"
+        '<script src="https://d26lpennugtm8s.cloudfront.net/x.js"></script>'
+        "<p>mitiendanube</p></body></html>",
+        "/sitemap.xml": f'<?xml version="1.0"?><urlset>{urls}</urlset>',
+        **{f"/productos/estampita-{n}/": _product_page(n) for n in range(15)},
+    }
+    site_import._client = lambda: _client(routes)  # type: ignore[assignment]
+    found = site_import.run(world.conn, world.tenant, SHOP, world.stack.embedder, language="es")
+    assert found.platform == "tiendanube"
+    assert found.products == 15

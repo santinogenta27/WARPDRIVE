@@ -12,6 +12,7 @@ Los permisos se aplican en código, nunca en el prompt. Orden de controles:
   6. Ejecución contra la API del cliente.
 """
 
+import re
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -36,6 +37,21 @@ CHANGED_MIND_REASON = "Hay una solicitud pendiente para el mismo recurso en este
 _HIDDEN_FIELDS = {"customer_phone"}  # el modelo no necesita el teléfono en claro
 ONE_OFFER_REASON = "Ya hubo una oferta en esta conversación."  # decisión 061
 RETENTION_REASON = "Primero se ofrecen las alternativas de la política (retención)."  # 062
+
+
+# Cómo se nombra cada alternativa de retención en una respuesta (decisión 107).
+_ALTERNATIVE_WORDS = {
+    "iniciar_cambio": re.compile(r"exchang|swap|\bcambi|otro talle|another size", re.I),
+    "ofrecer_cupon": re.compile(r"coupon|cup[oó]n|descuento|discount", re.I),
+    "ofrecer_envio_express": re.compile(r"express", re.I),
+    "ofrecer_credito": re.compile(r"store credit|cr[eé]dito|nota de cr", re.I),
+}
+
+
+def _offered_in_text(text: str, offered: list[str]) -> bool:
+    return any(
+        pattern.search(text) for name, pattern in _ALTERNATIVE_WORDS.items() if name in offered
+    )
 
 
 def _resource_key(manifest: dict[str, Any], tool_input: dict[str, Any]) -> str | None:
@@ -281,8 +297,17 @@ class Guardian:
                 " on conflict (tenant_id, case_id, tool, resource_key) do nothing returning id",
                 (tenant_id, case_id, manifest["name"], key, offered),
             ).fetchone()
+            last = self._conn.execute(
+                "select text from case_messages where case_id = %s and role = 'agent'"
+                " order by created_at desc limit 1",
+                (case_id,),
+            ).fetchone()
         if made is None:
             return None  # ya se ofrecieron y el cliente insiste: sigue
+        # El agente ya las ofreció en su respuesta anterior y el cliente igual insiste: no se le
+        # pregunta dos veces (Hito QA 3, decisión 107). Queda registrada como ofrecida.
+        if last and _offered_in_text(str(last[0]), offered):
+            return None
         return GuardDecision(
             "denied",
             {

@@ -193,3 +193,46 @@ def test_configuracion_muestra_lo_que_agrega_y_lo_apaga(
     assert token is not None
     panel.post("/panel/configuracion/supervisor", data={"csrf": token.group(1), "activo": "no"})
     assert supervisor.enabled(stack.conn, stack.seed.tenant_id) is False
+
+
+class _Says:
+    """Un modelo que siempre devuelve el mismo veredicto del supervisor."""
+
+    def __init__(self, verdict: str, reason: str) -> None:
+        self.verdict, self.reason = verdict, reason
+
+    def complete(self, **_: object) -> object:
+        from types import SimpleNamespace
+
+        call = SimpleNamespace(
+            name="supervisar", input={"veredicto": self.verdict, "motivo": self.reason}
+        )
+        return SimpleNamespace(tool_calls=[call])
+
+
+def _review(verdict: str, reason: str, cited: list[str]) -> supervisor.Review:
+    return supervisor.review(
+        _Says(verdict, reason),  # type: ignore[arg-type]
+        tenant_id=uuid.uuid4(), case_id=uuid.uuid4(), language="es",
+        message="cuanto sale el buzo canguro?", answer="El Buzo Canguro Frisa cuesta ARS 52.000.",
+        documents={"catalogo_del_sitio": "- Buzo Canguro Frisa: ARS 52000"}, tool_results=[],
+        rules="", tone="", cited=cited,
+    )  # fmt: skip
+
+
+def test_falta_citar_no_vale_si_la_fuente_vino_citada() -> None:
+    """Hito QA 3 con el modelo real: el supervisor chico pedía reescribir por "falta citar la
+    fuente" aunque venía en <fuentes_citadas>, y a la segunda se derivaba una pregunta de precio
+    bien respondida (decisión 107)."""
+    found = _review(
+        "reescribir", "Falta citar la fuente en <fuentes_citadas>.", ["catalogo_del_sitio"]
+    )
+    assert found.verdict == supervisor.APPROVE
+    tag = "The response lacks a separate <fuentes_citadas> tag as required by the rules."
+    assert _review("reescribir", tag, ["catalogo_del_sitio"]).verdict == supervisor.APPROVE
+    # Sin fuente citada, o con una que no es de esta búsqueda, el motivo sí vale.
+    assert _review("reescribir", "Falta citar la fuente.", []).verdict == supervisor.REWRITE
+    assert _review("reescribir", "Falta citar la fuente.", ["otra"]).verdict == supervisor.REWRITE
+    # Otro motivo (un dato que no coincide) se sigue respetando.
+    assert _review("reescribir", "El precio no coincide con el catálogo.",
+                   ["catalogo_del_sitio"]).verdict == supervisor.REWRITE  # fmt: skip
