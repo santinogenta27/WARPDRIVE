@@ -894,6 +894,81 @@ PHRASES: dict[str, str] = {
     "The public demo page that shows each step of a case next to the chat.": (
         "La página pública de la demo que muestra cada paso de un caso al lado del chat."
     ),
+    # Go live, paso a paso (decisión 104)
+    "Set up step by step": "Configurar paso a paso",
+    "Paste your website and we guide you through the rest.": (
+        "Pegá la dirección de tu web y te guiamos en el resto."
+    ),
+    "Five steps to have your agent answering on your website. We guide you through each one.": (
+        "Cinco pasos para que tu agente atienda en tu web. Te guiamos en cada uno."
+    ),
+    "Your store or website": "Tu tienda o tu web",
+    "Paste your website's address. We load the rest.": (
+        "Pegá la dirección de tu web. Nosotros cargamos el resto."
+    ),
+    "What your agent knows": "Lo que sabe tu agente",
+    "Check what we found and add what's missing.": "Revisá lo que encontramos y sumá lo que falta.",
+    "Your team's hours and who gets notified.": "El horario de tu equipo y a quién avisamos.",
+    "Try it": "Probalo",
+    "Chat with your agent like a customer would.": "Escribile a tu agente como un cliente.",
+    "Install": "Instalalo",
+    "Add the chat to your website and go live.": "Agregá el chat a tu web y salí en vivo.",
+    "You are here": "Estás acá",
+    "See or change": "Ver o cambiar",
+    "Your website's address": "La dirección de tu web",
+    "Load my website": "Cargar mi web",
+    "Load it again": "Cargarla de nuevo",
+    "Use another address": "Usar otra dirección",
+    "We read your products, prices, policies and pages. It takes about 30 seconds. You don't "
+    "need to upload anything.": (
+        "Leemos tus productos, precios, políticas y páginas. Tarda unos 30 segundos. No tenés que "
+        "subir nada."
+    ),
+    "Your agent learned them. We read your website again every week so it stays up to date.": (
+        "Tu agente ya los aprendió. Leemos tu web de nuevo cada semana para que esté al día."
+    ),
+    "What customers ask about most:": "Lo que más preguntan los clientes:",
+    "Shipping": "Envíos",
+    "Returns and exchanges": "Cambios y devoluciones",
+    "Payment methods": "Medios de pago",
+    "Hours and contact": "Horarios y contacto",
+    "Frequently asked questions": "Preguntas frecuentes",
+    "— we didn't find it. Customers ask about this often.": (
+        "— no lo encontramos. Los clientes lo preguntan seguido."
+    ),
+    "Paste it here": "Pegalo acá",
+    "See everything it knows or upload files": "Ver todo lo que sabe o subir archivos",
+    "Write to your agent like a customer. Try these:": (
+        "Escribile a tu agente como un cliente. Probá con estas:"
+    ),
+    "Pre-launch check": "Chequeo antes de salir",
+    "Run the pre-launch check": "Correr el chequeo antes de salir",
+    "See each conversation": "Ver cada conversación",
+    "What's this?": "¿Qué es esto?",
+    "1. Copy your code": "1. Copiá tu código",
+    "2. Paste it in your store": "2. Pegalo en tu tienda",
+    "3. Check it": "3. Comprobalo",
+    "4. Go live": "4. Salí en vivo",
+    "It's one line. It only adds the chat bubble: it doesn't change anything else on your "
+    "website.": (
+        "Es una sola línea. Solo agrega la burbuja del chat: no cambia nada más de tu web."
+    ),
+    "Check my installation": "Comprobar mi instalación",
+    "Send these instructions to my developer": "Mandarle estas instrucciones a mi programador",
+    "Your developer's email": "El email de tu programador",
+    "Send instructions": "Mandar instrucciones",
+    "We send them your code and the exact steps for your store, with a copy to you.": (
+        "Le mandamos tu código y los pasos exactos para tu tienda, con copia para vos."
+    ),
+    "Go live opens when the pre-launch check in step 4 passes.": (
+        "Salir en vivo se habilita cuando pasa el chequeo antes de salir del paso 4."
+    ),
+    "Until you go live, the chat stays hidden on your website: only you see it here.": (
+        "Hasta que salgas en vivo, el chat no aparece en tu web: solo lo ves vos acá."
+    ),
+    "Stuck on any step?": "¿Te trabaste en algún paso?",
+    "Stuck? We help you for free.": "¿Te trabaste? Te ayudamos gratis.",
+    "Talk to our team on WhatsApp": "Hablá con nuestro equipo por WhatsApp",
 }
 
 
