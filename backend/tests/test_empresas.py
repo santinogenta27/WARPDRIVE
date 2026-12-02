@@ -26,6 +26,7 @@ from test_onboarding_pipeline import _deps as pipeline_deps
 
 from acme_api import OPENAPI_PATH
 from app.agent.loop import Agent
+from app.channels.web import chat_pass
 from app.channels.web.routes import WebDeps, web_deps
 from app.channels.whatsapp.routing import register_whatsapp_channel
 from app.companies import connection as system
@@ -356,7 +357,8 @@ def test_un_usuario_no_ve_ni_toca_datos_de_otra_empresa(world: World) -> None:
     # Y al revés: el operador, en Acme, no ve los casos de Tienda Norte.
     slug = chat_slug(conn, world.tenant("Tienda Norte"))
     chat = TestClient(app)
-    session = chat.post("/chat/session", params={"canal": slug}).json()["session"]
+    pase = chat_pass.issue(world.tenant("Tienda Norte"))  # antes de salir en vivo
+    session = chat.post("/chat/session", params={"canal": slug, "pase": pase}).json()["session"]
     chat.post("/chat/messages", json={"session": session, "text": "quiero hablar con una persona"})
     inbox = norte.get("/panel/inbox").text
     norte_case = re.findall(r'href="/panel/casos/([0-9a-f-]{36})"', inbox)
@@ -372,7 +374,8 @@ def test_el_chat_de_cada_empresa_es_propio(world: World) -> None:
     tenant_id = world.tenant("Tienda Norte")
     slug = chat_slug(world.conn, tenant_id)
     client = TestClient(app)
-    page = client.get(f"/c/{slug}")
+    pase = chat_pass.issue(tenant_id)  # el dueño lo prueba antes de salir en vivo
+    page = client.get(f"/c/{slug}", params={"pase": pase})
     assert page.status_code == 200 and "Tienda Norte" in page.text
     for leak in ("Acme", "lucia@example.com", "1001"):
         assert leak not in page.text, leak
@@ -380,7 +383,9 @@ def test_el_chat_de_cada_empresa_es_propio(world: World) -> None:
     assert client.post("/chat/session", params={"canal": "no-existe-123"}).status_code == 503
 
     acme_session = client.post("/chat/session").json()["session"]
-    norte_session = client.post("/chat/session", params={"canal": slug}).json()["session"]
+    norte_session = client.post("/chat/session", params={"canal": slug, "pase": pase}).json()[
+        "session"
+    ]
     for session in (acme_session, norte_session):
         sent = client.post(
             "/chat/messages", json={"session": session, "text": "quiero hablar con una persona"}
@@ -513,7 +518,8 @@ def test_la_empresa_sube_su_historial_corre_el_analisis_y_aprueba_desde_el_panel
     # El chat de la empresa usa sus documentos: una consulta general se responde con su RAG.
     slug = chat_slug(conn, tenant_id)
     chat = TestClient(app)
-    session = chat.post("/chat/session", params={"canal": slug}).json()["session"]
+    pase = chat_pass.issue(tenant_id)  # el dueño lo prueba antes de salir en vivo
+    session = chat.post("/chat/session", params={"canal": slug, "pase": pase}).json()["session"]
     answer = chat.post(
         "/chat/messages", json={"session": session, "text": "¿Cuánto tarda el envío?"}
     ).text

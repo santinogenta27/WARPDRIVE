@@ -125,7 +125,7 @@ def test_en_vivo_en_pausa_o_prueba_gratis_atiende_a_cualquiera(world: World) -> 
         )
     assert world.api.post("/chat/session", params={"canal": world.slug}).status_code == 201
     # La demo (Acme) sigue abierta.
-    assert world.api.post("/chat/session").status_code == 201
+    assert chat_pass.is_public(world.conn, world.stack.seed.tenant_id)
 
 
 def test_el_dueno_lo_prueba_desde_el_panel(world: World) -> None:
