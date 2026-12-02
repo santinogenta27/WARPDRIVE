@@ -175,10 +175,23 @@ class Trial:
     contact_requested_at: datetime | None
     converted_at: datetime | None
     created_at: datetime
+    # La prueba armada por el operador para un prospecto (decisión 109).
+    prospect: bool = False
+    code_enc: str | None = None
+    prospect_expires_at: datetime | None = None
+    contact_name: str = ""
+    contact_company: str = ""
+    opened_at: datetime | None = None
+    first_message_at: datetime | None = None
 
     @property
     def name(self) -> str:
         return str(self.progress.get("name") or self.domain)
+
+    @property
+    def indexing(self) -> bool:
+        """¿El catálogo se sigue leyendo en segundo plano? (decisión 109)"""
+        return self.progress.get("background") == "pending"
 
 
 @dataclass(frozen=True)
@@ -190,7 +203,8 @@ class View:
 
 _COLUMNS = (
     "id, company_id, site_url, domain, email, language, status, progress, products, messages,"
-    " pilot_requested_at, contact_requested_at, converted_at, created_at"
+    " pilot_requested_at, contact_requested_at, converted_at, created_at, prospect, code_enc,"
+    " prospect_expires_at, contact_name, contact_company, opened_at, first_message_at"
 )
 
 
@@ -860,6 +874,7 @@ class _Sandbox(TestClient):
 
     trial_products = 0
     products: list[dict[str, Any]] = []
+    loading = False  # el catálogo se sigue leyendo en segundo plano
 
     # El cliente de Starlette puede venir con su propio httpx (httpx2): tipos genéricos.
     def send(self, request: Any, **kwargs: Any) -> Any:
@@ -877,6 +892,18 @@ class _Sandbox(TestClient):
             return response
         data = response.json()
         found = data.get("products") or []
+        if not found and self.loading:
+            # El catálogo se sigue leyendo (decisión 109): que no parezca que no existe.
+            data = {
+                "products": [],
+                "catalog_loading": True,
+                "note": (
+                    "The store's catalog is still loading, so this product may not be loaded "
+                    "yet. Don't say the store doesn't have it: say you're still looking for it "
+                    "or ask for more details (brand, model, size)."
+                ),
+            }
+            return type(response)(200, json=data, request=request)
         if len(found) <= SEARCH_RESULTS:
             return response
         query = request.url.params.get("query", "")
@@ -905,6 +932,7 @@ def sandbox(conn: psycopg.Connection, tenant_id: uuid.UUID) -> TestClient:
     products = trial.products or []
     cached = _SANDBOXES.get(tenant_id)
     if isinstance(cached, _Sandbox) and cached.trial_products == len(products):
+        cached.loading = trial.indexing
         return cached
     api = northwind.api_module()
     public = (os.environ.get("PUBLIC_BASE_URL") or "http://localhost:8000").rstrip("/")
@@ -928,6 +956,7 @@ def sandbox(conn: psycopg.Connection, tenant_id: uuid.UUID) -> TestClient:
     )
     client.trial_products = len(products)
     client.products = products
+    client.loading = trial.indexing
     _SANDBOXES[tenant_id] = client
     return client
 
@@ -971,6 +1000,11 @@ def count_message(conn: psycopg.Connection, tenant_id: uuid.UUID) -> None:
         "update trials set messages = messages + 1 where company_id = %s and status = any(%s)",
         (tenant_id, list(ACTIVE)),
     )
+    # El primer mensaje de un prospecto: un solo aviso al operador (decisión 109). En la misma
+    # transacción del turno: si el turno se revierte, el aviso tampoco sale.
+    from app.trial import prospect
+
+    prospect.note_first_message(conn, tenant_id)
 
 
 # -- mini panel, piloto y contacto ------------------------------------------------------------
@@ -1018,7 +1052,8 @@ def summary(conn: psycopg.Connection, trial: Trial) -> dict[str, Any]:
             " (select m.text from case_messages m where m.case_id = c.id and m.role = 'customer'"
             "  order by m.created_at limit 1),"
             " exists (select 1 from case_messages m where m.case_id = c.id and m.role = 'agent')"
-            " from cases c order by c.created_at"
+            # Sin las 3 preguntas del operador (decisión 109), que quedan archivadas.
+            " from cases c where c.archived_at is null order by c.created_at"
         ).fetchall()
         events = conn.execute(
             "select kind, payload from audit_events where kind in ('verification_checked',"

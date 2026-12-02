@@ -313,6 +313,7 @@ SECTIONS: list[tuple[str, str, str, list[Tab]]] = [
 OPERATOR: list[tuple[str, str, str, str]] = [
     ("operator/companies", "Companies", "/panel/operator/companies", "companies"),
     ("operator/trials", "Trials", "/panel/operator/trials", "trials"),
+    ("operator/prospects", "Prospect trials", "/panel/operator/prospects", "trials"),
     ("operator/billing", "Billing", "/panel/operator/billing", "billing"),
     ("operator/behind", "Behind the scenes", "/panel/operator/behind", "behind"),
 ]
