@@ -12,6 +12,7 @@ Una prueba convertida en piloto deja de ser prueba (`service.for_tenant`): vuelv
 plataforma.
 """
 
+import re
 import uuid
 from dataclasses import replace
 
@@ -33,6 +34,37 @@ BUSY = {
         "mensaje quedó guardado."
     ),
 }
+
+
+# Mientras el catálogo se sigue leyendo (decisión 109), el agente no puede negar un producto: lo
+# que no encontró puede no estar cargado todavía. Se controla en código, no solo en el prompt.
+LOOKING = {
+    "en": (
+        "I'm still loading {name}'s catalog, so I may not have that product yet. I'm still "
+        "looking for it: could you tell me a bit more, like the brand, model or size?"
+    ),
+    "es": (
+        "Todavía estoy cargando el catálogo de {name}, así que puede que ese producto no me "
+        "aparezca aún. Lo sigo buscando: ¿me das más detalles, como la marca, el modelo o el "
+        "tamaño?"
+    ),
+}
+DENIAL = re.compile(
+    r"\bno (?:lo |la |los |las )?(?:tenemos|vendemos|manejamos|trabajamos|ofrecemos|"
+    r"contamos con)\b"
+    r"|\bno (?:encontr[ée]|aparece|figura|hay)\b[^.?!]{0,40}\b(?:producto|art[ií]culo|cat[aá]logo)"
+    r"|\bno (?:est[aá]|figura) en (?:el|nuestro) cat[aá]logo"
+    r"|\b(?:we|i) (?:don't|do not|dont) (?:carry|sell|stock|offer)\b"
+    r"|\bwe (?:don't|do not|dont) have (?:that|this|it|them|those|these|any)\b"
+    r"(?! (?:information|info|details|data))"
+    r"|\b(?:couldn't|could not|can't|cannot|wasn't able to) find\b"
+    r"|\bnot (?:in|part of) (?:our|the|their) (?:catalog|store|range)",
+    re.IGNORECASE,
+)
+
+
+def denies_product(text: str) -> bool:
+    return bool(DENIAL.search(text.replace("’", "'")))
 
 
 class TrialAgent(Agent):
@@ -85,9 +117,17 @@ class TrialAgent(Agent):
         self.busy_hit = False
         self.use_language_of(tenant_id, contact_id, text)
         result = super().handle_message(tenant_id, contact_id, text)
-        if not (self.busy_hit and result.action == "derivar"):
-            return result
-        message = BUSY[self._reply]
+        if self.busy_hit and result.action == "derivar":
+            return self._replace(tenant_id, result, BUSY[self._reply])
+        if result.action in ("responder", "ejecutar") and denies_product(result.message):
+            trial = service.for_tenant(self._conn, tenant_id)
+            if trial is not None and trial.indexing:
+                name = self._store_name or trial.name
+                return self._replace(tenant_id, result, LOOKING[self._reply].format(name=name))
+        return result
+
+    def _replace(self, tenant_id: uuid.UUID, result: AgentResult, message: str) -> AgentResult:
+        """Cambia la respuesta del turno (la del chat y la guardada en el caso)."""
         with tenant_scope(self._conn, tenant_id):
             self._conn.execute(
                 "update case_messages set text = %s where id = (select id from case_messages"

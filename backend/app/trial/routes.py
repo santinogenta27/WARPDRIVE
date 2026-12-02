@@ -19,6 +19,7 @@ import time
 import uuid
 from datetime import date
 from typing import Any
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -859,6 +860,18 @@ READY_JS = """
 """
 
 
+ORDERS_NO_EMAIL = {
+    "en": (
+        "Sample orders made with your products. To see one, the assistant asks you to verify "
+        "with a code sent by email: write to us and we'll turn it on for your email."
+    ),
+    "es": (
+        "Son pedidos inventados con tus productos. Para ver uno, el asistente pide verificarte "
+        "con un código por email: escribinos y lo activamos con tu email."
+    ),
+}
+
+
 def _ready_page(view: service.View, token: str, notice: str) -> HTMLResponse:
     trial = view.trial
     t = T[trial.language]
@@ -881,9 +894,12 @@ def _ready_page(view: service.View, token: str, notice: str) -> HTMLResponse:
         f' rel="noopener">{esc(t["talk"])}</a>'
     )
     pilot = f'<a class="button" href="/probar/{esc(token)}/piloto">{esc(t["pilot"])}</a>'
+    orders_note = t["orders_note"].format(email=trial.email)
+    if trial.prospect and not trial.email:  # sin email no le llega el código (decisión 109)
+        orders_note = ORDERS_NO_EMAIL[trial.language]
     orders_card = (
         f'<div class="card"><h2>{esc(t["orders"])} <span class="tag">demo</span></h2>'
-        f'<p class="small muted">{esc(t["orders_note"].format(email=trial.email))}</p>'
+        f'<p class="small muted">{esc(orders_note)}</p>'
         f"{orders}</div>"
         if view.orders
         else ""
@@ -957,12 +973,65 @@ def _not_found() -> HTMLResponse:
     )
 
 
+# -- la prueba de un prospecto (decisión 109) ---------------------------------------------------
+PROSPECT_GONE = {
+    "en": (
+        "This trial is no longer available",
+        "The link expired or was turned off. Write to us and we'll set up a new one for you.",
+        "Talk to us on WhatsApp",
+    ),
+    "es": (
+        "Esta prueba ya no está disponible",
+        "El link venció o se desactivó. Escribinos y te armamos una nueva.",
+        "Hablanos por WhatsApp",
+    ),
+}
+
+
+def _prospect_gone(language: str = "en") -> HTMLResponse:
+    """Un código inválido, vencido o borrado: una página amable, sin decir cuál de los tres."""
+    title, lead, action = PROSPECT_GONE["es" if language == "es" else "en"]
+    whatsapp = f"https://wa.me/{service.WHATSAPP}"
+    body = f"""<div class="narrow"><div class="card"><h1>{esc(title)}</h1>
+<p class="lead">{esc(lead)}</p><a class="button" href="{esc(whatsapp)}" target="_blank"
+ rel="noopener">{esc(action)}</a></div></div>"""
+    return _layout(title, body, "es" if language == "es" else "en", 404)
+
+
+@router.get("/try/p/{code}", response_class=HTMLResponse)
+def prospect_page(code: str, request: Request, deps: Deps, op: str = "") -> Response:
+    """La prueba armada por el operador: se chatea sin email ni login. Abrirla avisa al operador
+    una vez (salvo que la abra él, desde su lista)."""
+    from app.trial import prospect
+
+    if not code or len(code) > 64:
+        return _prospect_gone()
+    with deps.connection() as conn:
+        trial = service.find(conn, code)
+        if trial is None or not trial.prospect:
+            return _prospect_gone()
+        if not prospect.usable(trial):
+            return _prospect_gone(trial.language)
+        if not prospect.is_operator(trial.id, op) and prospect.note_opened(conn, trial):
+            deps.kick_worker()
+        if trial.status == "building":
+            return _building_page(trial, code)
+        if trial.status == "failed":
+            return _failed_page(conn, trial, code)
+        view = service.view(conn, trial)
+    return _ready_page(view, code, request.query_params.get("aviso", ""))
+
+
 @router.get("/probar/{token}", response_class=HTMLResponse)
-def trial_page(token: str, request: Request, deps: Deps) -> HTMLResponse:
+def trial_page(token: str, request: Request, deps: Deps) -> Response:
     with deps.connection() as conn:
         trial = service.find(conn, token)
         if trial is None:
             return _not_found()
+        if trial.prospect:  # el link de un prospecto vive en /try/p/… (vencimiento y avisos)
+            notice = request.query_params.get("aviso", "")
+            query = f"?{urlencode({'aviso': notice})}" if notice else ""
+            return RedirectResponse(f"/try/p/{token}{query}", status_code=303)
         t = T[trial.language]
         if trial.status == "code_sent":
             return _code_page(trial, token)
