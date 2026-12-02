@@ -35,7 +35,7 @@ Hoy la prueba gratis (`/try`, decisión 075) pide el email del visitante y un c�
      - el precio de un producto;
      - el más barato (o el link para comprar);
      - envíos (o devoluciones si no hay página de envíos).
-   - **Esperan a que termine la indexación** (`progress.background = "done"`): un job por minuto, hasta 45 minutos, y después preguntan igual.
+   - **Esperan a que termine la indexación** (`progress.background = "done"`): vuelven a mirar cada minuto, hasta 20 minutos desde que se armó la prueba, y después preguntan igual. El tope es por tiempo: el worker puede tardar varios minutos en despertar.
      - **Por qué:** con Death Wish corrieron con 100 de 464 fragmentos con vector.
      - **Qué pasó:** la de devoluciones derivó, aunque la política ("60 day money back guarantee") estaba leída. La búsqueda por palabras no la encontró porque dice "refund" y no "return".
    - **Si la pregunta de la política deriva,** se le pregunta al agente la otra (envíos o devoluciones) y se muestra la que respondió. Las dos son respuestas reales; ninguna se edita.

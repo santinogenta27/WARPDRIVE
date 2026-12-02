@@ -472,6 +472,26 @@ def test_las_preguntas_esperan_al_indice_y_cambian_la_politica_si_deriva(
     assert open_cases == (0,)  # también el de la pregunta que derivó
 
 
+def test_pasado_el_tope_pregunta_aunque_siga_indexando(
+    conn: psycopg.Connection, box: _Outbox, embedder: VoyageEmbedder
+) -> None:
+    """Sin cuota de embeddings el segundo plano puede tardar horas: el operador no se queda sin
+    las preguntas."""
+    operator = _operator()
+    trial, _ = _create(conn, operator)
+    _build(conn, trial, box, embedder)
+    _indexed(conn, trial.id, done=False)
+    conn.execute(
+        "update trials set created_at = now() - %s where id = %s",
+        (prospect.MAX_WAIT + timedelta(minutes=1), trial.id),
+    )
+    (questions,) = _jobs(conn, f"prospect-questions-{trial.id}")
+    build.run_job(conn, questions, mailer=box)
+    found = service.get(conn, trial.id)
+    assert found is not None and len(found.progress["questions"]) == 3
+    assert _jobs(conn, f"prospect-questions-{trial.id}-w1") == []
+
+
 # -- catálogo que se sigue leyendo ---------------------------------------------------------------
 @pytest.mark.parametrize("kind", ["prospect", "try"])
 def test_producto_aun_no_indexado_no_recibe_no_lo_tenemos(

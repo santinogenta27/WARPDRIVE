@@ -301,7 +301,9 @@ def _session_sender(trial_id: uuid.UUID, n: int) -> str:
 
 
 WAIT = timedelta(minutes=1)  # entre una espera y otra a que termine de indexar
-MAX_WAITS = 45  # después, pregunta igual: el operador no se queda sin las preguntas
+# Desde que se armó; después pregunta igual: el operador no se queda sin las preguntas. Es por
+# tiempo y no por cantidad de esperas: el worker puede tardar varios minutos en despertar.
+MAX_WAIT = timedelta(minutes=20)
 OTHER_POLICY = {"returns": "shipping", "shipping": "returns"}
 
 
@@ -318,7 +320,7 @@ def run_questions(conn: psycopg.Connection, trial_id: uuid.UUID, wait: int = 0) 
         return
     if trial.progress.get("questions"):
         return
-    if trial.indexing and wait < MAX_WAITS:
+    if trial.indexing and datetime.now(UTC) - trial.created_at < MAX_WAIT:
         enqueue(
             conn,
             service.JOB_KIND,
