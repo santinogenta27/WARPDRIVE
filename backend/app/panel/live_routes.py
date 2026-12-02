@@ -11,7 +11,7 @@ import html
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from app.channels.web import widget
+from app.channels.web import chat_pass, widget
 from app.channels.web.channel import _TOKEN
 from app.companies import go_live
 from app.companies.create import chat_slug
@@ -42,6 +42,7 @@ def playground(request: Request, deps: Deps) -> Response:
         language=found.language,
         northwind=False,
         live="/panel/probar/live",
+        pase=chat_pass.issue(ctx.tenant_id),  # probar antes de salir en vivo (decisión 108)
     )
     return HTMLResponse(page, headers={"Cache-Control": "no-cache"})
 
@@ -58,6 +59,22 @@ def playground_live(request: Request, deps: Deps, session: str = "") -> Response
             return JSONResponse({"detail": "Sesión inválida"}, status_code=401)
         data = behind.steps(conn, ctx.tenant_id, session)
     return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/chat-page")
+def chat_page(request: Request, deps: Deps, vista: str = "") -> Response:
+    """ "Open your chat page": la página `/c/…` (o, con `vista=demo`, la de detrás de escena)
+    con un pase para probarla antes de salir en vivo (decisión 108). El link público no lo
+    lleva: al público le muestra un aviso hasta salir en vivo."""
+    ctx = enter(request, deps)
+    if isinstance(ctx, Response):
+        return ctx
+    with deps.connection() as conn:
+        slug = chat_slug(conn, ctx.tenant_id)
+    if slug is None:
+        return RedirectResponse("/panel/test", status_code=303)
+    base = "/demo" if vista == "demo" else "/c"
+    return RedirectResponse(f"{base}/{slug}?pase={chat_pass.issue(ctx.tenant_id)}", 303)
 
 
 def check_reason(found: go_live.Readiness) -> str:

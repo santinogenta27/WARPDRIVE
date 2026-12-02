@@ -20,7 +20,7 @@ from app import i18n
 from app.agent import supervisor as answer_supervisor
 from app.agent import voice as brand_voice
 from app.cases import supervision
-from app.channels.web import widget
+from app.channels.web import chat_pass, widget
 from app.channels.whatsapp import selfservice as whatsapp
 from app.companies import connection as system
 from app.companies import delete as removal
@@ -671,7 +671,7 @@ def _behind_html(ctx: Ctx, slug: str | None, on: bool) -> str:
     if not slug:
         return '<div class="card"><p class="muted">Esta empresa no tiene un chat web.</p></div>'
     link = (
-        f'<p>Abrila en <a href="/demo/{esc(slug)}" target="_blank" rel="noopener">'
+        f'<p>Abrila en <a href="/panel/chat-page?vista=demo" target="_blank" rel="noopener">'
         f"/demo/{esc(slug)}</a>.</p>"
         if on
         else ""
@@ -842,7 +842,9 @@ def agent_voice_page(request: Request, deps: Deps) -> Response:
         brand = widget.load(conn, ctx.tenant_id)
     company = ctx.session.company
     chat = forms.brand_html(ctx.csrf, brand) if slug else ""
-    preview = forms.preview_html(slug, language, company) if slug else ""
+    # El pase deja usar la vista previa antes de salir en vivo (decisión 108).
+    pase = chat_pass.issue(ctx.tenant_id)
+    preview = forms.preview_html(slug, language, company, pase) if slug else ""
     voice = forms.voice_html(ctx.csrf, voice_found, language, company)
     body = f"""{forms.FORM_CSS}{head("Brand & voice", LEADS["Brand & voice"])}
 <div class="split"><div><h2 style="margin-top:0">How your chat looks</h2>{chat}

@@ -287,7 +287,7 @@ are added automatically. Use *.yourstore.com for every subdomain.</p>
 <button type="submit">Save domains</button></form>
 <form method="post" action="/panel/deploy/check-install" class="row" style="margin-top:14px">
 {_csrf(ctx)}<button class="primary" type="submit">Check installation</button>
-<a class="small" href="/c/{esc(slug)}" target="_blank" rel="noopener">Open your chat page</a>
+<a class="small" href="/panel/chat-page" target="_blank" rel="noopener">Open your chat page</a>
 </form><script>{COPY_JS}</script>"""
 
 
