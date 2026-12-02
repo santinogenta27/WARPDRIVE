@@ -87,7 +87,10 @@ def _prospect_questions(trial: service.Trial) -> str:
     if trial.status != "ready":
         return ""
     if not found:
-        return '<p class="muted small" data-pending>Asking the agent the 3 questions…</p>'
+        return (
+            '<p class="muted small" data-pending>When the catalog finishes indexing, the agent '
+            "answers the 3 questions here (a few minutes).</p>"
+        )
     items, plain = [], []
     for item in found:
         answer = item.get("answer")

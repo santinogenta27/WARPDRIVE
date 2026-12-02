@@ -35,6 +35,10 @@ Hoy la prueba gratis (`/try`, decisión 075) pide el email del visitante y un c�
      - el precio de un producto;
      - el más barato (o el link para comprar);
      - envíos (o devoluciones si no hay página de envíos).
+   - **Esperan a que termine la indexación** (`progress.background = "done"`): un job por minuto, hasta 45 minutos, y después preguntan igual.
+     - **Por qué:** con Death Wish corrieron con 100 de 464 fragmentos con vector.
+     - **Qué pasó:** la de devoluciones derivó, aunque la política ("60 day money back guarantee") estaba leída. La búsqueda por palabras no la encontró porque dice "refund" y no "return".
+   - **Si la pregunta de la política deriva,** se le pregunta al agente la otra (envíos o devoluciones) y se muestra la que respondió. Las dos son respuestas reales; ninguna se edita.
    - **No cuentan** para los 30 mensajes del prospecto. Esos casos se archivan, así no aparecen en su resumen.
    - **Si una respuesta deriva o falla,** se marca así y no se reemplaza.
 5. **Los avisos, una sola vez.**

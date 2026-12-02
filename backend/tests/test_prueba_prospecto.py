@@ -200,6 +200,14 @@ def _build(conn: psycopg.Connection, trial: service.Trial, box: _Outbox, embedde
     build.run_job(conn, job, embedder=embedder, http=_site(), mailer=box)
 
 
+def _indexed(conn: psycopg.Connection, trial_id: uuid.UUID, done: bool = True) -> None:
+    """El segundo plano terminó (o no) de indexar el sitio."""
+    value = '{"background": "done"}' if done else '{"background": "pending"}'
+    conn.execute(
+        "update trials set progress = progress || %s::jsonb where id = %s", (value, trial_id)
+    )
+
+
 def _create(
     conn: psycopg.Connection, operator: TestClient, **fields: str
 ) -> tuple[service.Trial, str]:
@@ -219,6 +227,7 @@ def _ready(
     operator = _operator()
     trial, code = _create(conn, operator, **fields)
     _build(conn, trial, box, embedder)
+    _indexed(conn, trial.id)
     (questions,) = _jobs(conn, f"prospect-questions-{trial.id}")
     build.run_job(conn, questions, mailer=box)
     ready = service.get(conn, trial.id)
@@ -406,6 +415,7 @@ def test_una_respuesta_que_deriva_se_marca_y_no_se_inventa(
     operator = _operator()
     trial, _ = _create(conn, operator)
     _build(conn, trial, box, embedder)
+    _indexed(conn, trial.id)
     monkeypatch.setattr(loop.Agent, "handle_message", boom)
     (questions,) = _jobs(conn, f"prospect-questions-{trial.id}")
     build.run_job(conn, questions, mailer=box)
@@ -413,6 +423,53 @@ def test_una_respuesta_que_deriva_se_marca_y_no_se_inventa(
     assert found is not None
     assert all(q["answer"] is None and q["error"] for q in found.progress["questions"])
     assert "no answer" in operator.get("/panel/operator/prospects").text
+
+
+def test_las_preguntas_esperan_al_indice_y_cambian_la_politica_si_deriva(
+    conn: psycopg.Connection,
+    box: _Outbox,
+    embedder: VoyageEmbedder,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Con Death Wish, las preguntas corrieron con 100 de 464 fragmentos indexados y la de
+    devoluciones derivó, aunque la política estaba en el sitio."""
+    operator = _operator()
+    trial, _ = _create(conn, operator)
+    _build(conn, trial, box, embedder)
+    _indexed(conn, trial.id, done=False)
+    (first,) = _jobs(conn, f"prospect-questions-{trial.id}")
+    build.run_job(conn, first, mailer=box)
+    waiting = service.get(conn, trial.id)
+    assert waiting is not None and "questions" not in waiting.progress  # todavía no pregunta
+    (later,) = _jobs(conn, f"prospect-questions-{trial.id}-w1")
+    assert later.payload["wait"] == 1
+
+    def reply(text: str) -> str:
+        if "return" in text.lower() or "devoluc" in text.lower():
+            return "I'm passing you to a member of our team."
+        return real_answer(text)
+
+    def escalating(self: Any, tenant_id: uuid.UUID, contact_id: uuid.UUID, text: str) -> Any:
+        result = scripted(reply)(self, tenant_id, contact_id, text)
+        if result.message.startswith("I'm passing"):
+            with tenant_scope(conn, tenant_id):
+                conn.execute(
+                    "update cases set status = 'escalated' where id = %s", (result.case_id,)
+                )
+        return result
+
+    monkeypatch.setattr(loop.Agent, "handle_message", escalating)
+    _indexed(conn, trial.id)
+    build.run_job(conn, later, mailer=box)
+    done = service.get(conn, trial.id)
+    assert done is not None
+    found = done.progress["questions"]
+    assert [q["kind"] for q in found] == ["price", "link", "shipping"]
+    assert found[2]["answer"] == real_answer(found[2]["question"]) and not found[2]["escalated"]
+    assert done.tenant_id is not None
+    with tenant_scope(conn, done.tenant_id):
+        open_cases = conn.execute("select count(*) from cases where archived_at is null").fetchone()
+    assert open_cases == (0,)  # también el de la pregunta que derivó
 
 
 # -- catálogo que se sigue leyendo ---------------------------------------------------------------

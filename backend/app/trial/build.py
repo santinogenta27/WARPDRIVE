@@ -1160,7 +1160,7 @@ def run_job(
 
         trial_id = uuid.UUID(str(payload["trial_id"]))
         if payload["phase"] == "questions":
-            prospect.run_questions(conn, trial_id)
+            prospect.run_questions(conn, trial_id, int(payload.get("wait") or 0))
         else:
             event = str(payload.get("event") or "")
             prospect.send_notice(conn, trial_id, event, mailer or mailer_from_env())

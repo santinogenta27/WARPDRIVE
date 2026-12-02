@@ -300,50 +300,96 @@ def _session_sender(trial_id: uuid.UUID, n: int) -> str:
     return f"{WEB_PREFIX}{digest}"
 
 
-def run_questions(conn: psycopg.Connection, trial_id: uuid.UUID) -> None:
+WAIT = timedelta(minutes=1)  # entre una espera y otra a que termine de indexar
+MAX_WAITS = 45  # después, pregunta igual: el operador no se queda sin las preguntas
+OTHER_POLICY = {"returns": "shipping", "shipping": "returns"}
+
+
+def run_questions(conn: psycopg.Connection, trial_id: uuid.UUID, wait: int = 0) -> None:
     """Le hace las 3 preguntas al agente de la prueba y guarda sus respuestas tal cual (texto de
     `case_messages`). Idempotente: con las respuestas ya guardadas no hace nada. Los casos quedan
-    archivados: no son del prospecto ni cuentan para sus 30 mensajes."""
+    archivados: no son del prospecto ni cuentan para sus 30 mensajes.
+
+    Espera a que el catálogo y las páginas terminen de indexarse: con la mitad de los vectores el
+    agente deriva preguntas que sí puede responder (pasó con Death Wish). Si la de la política
+    deriva, prueba con la otra (devoluciones o envíos): las dos son respuestas reales."""
+    trial = service.get(conn, trial_id)
+    if trial is None or not trial.prospect or trial.status != "ready" or trial.tenant_id is None:
+        return
+    if trial.progress.get("questions"):
+        return
+    if trial.indexing and wait < MAX_WAITS:
+        enqueue(
+            conn,
+            service.JOB_KIND,
+            {"trial_id": str(trial_id), "phase": QUESTIONS_PHASE, "wait": wait + 1},
+            idempotency_key=f"prospect-questions-{trial_id}-w{wait + 1}",
+            run_after=datetime.now(UTC) + WAIT,
+            max_attempts=2,
+        )
+        return
+    asked = questions_for(trial)
+    answers = [_ask(conn, trial, n, kind, question) for n, (kind, question) in enumerate(asked)]
+    last = answers[-1]
+    other = OTHER_POLICY.get(str(last["kind"]))
+    if other and (last.get("answer") is None or last.get("escalated")):
+        texts = QUESTIONS[trial.language if trial.language in QUESTIONS else "en"]
+        retry = _ask(conn, trial, len(asked), other, texts[other])
+        if retry.get("answer") is not None and not retry.get("escalated"):
+            answers[-1], retry = retry, last
+        _archive(conn, trial.tenant_id, [retry])
+    _archive(conn, trial.tenant_id, answers)
+    conn.execute(
+        "update trials set progress = progress || %s where id = %s",
+        (Jsonb({"questions": answers}), trial_id),
+    )
+
+
+def _ask(
+    conn: psycopg.Connection, trial: service.Trial, n: int, kind: str, question: str
+) -> dict[str, Any]:
+    """Una pregunta al agente de la prueba, por el mismo camino que el chat, con su respuesta tal
+    cual quedó en el caso. Si el turno falla, sin respuesta (nunca una inventada)."""
     import time
 
-    from app.audit import log as audit_log
     from app.channels.base import InboundMessage
     from app.channels.inbound import handle_inbound
     from app.channels.web.channel import WebChannel
     from app.companies.agent import build_agent
     from app.companies.create import chat_address, chat_slug
 
-    trial = service.get(conn, trial_id)
-    if trial is None or not trial.prospect or trial.status != "ready" or trial.tenant_id is None:
-        return
-    if trial.progress.get("questions"):
-        return
     tenant_id = trial.tenant_id
-    slug = chat_slug(conn, tenant_id)
-    if slug is None:
-        return
-    channel = WebChannel(chat_address(slug))
-    answers: list[dict[str, Any]] = []
-    for n, (kind, question) in enumerate(questions_for(trial)):
-        sender = _session_sender(trial_id, n)
-        message = InboundMessage(
-            phone_number_id=chat_address(slug),
-            wamid=f"web.prospect.{trial_id.hex}.{n}",
-            sender=sender,
-            timestamp=int(time.time()),
-            type="text",
-            text=question,
-        )
-        try:
-            with conn.transaction():
-                handle_inbound(
-                    conn, message, channel=channel, agent=lambda c: build_agent(c, tenant_id)
-                )
-        except Exception as error:  # noqa: BLE001 — se informa: nunca se inventa una respuesta
-            logger.warning("Prueba %s: la pregunta %s falló: %s", trial_id, n, error)
-            answers.append({"kind": kind, "question": question, "answer": None, "error": True})
-            continue
-        answers.append({"kind": kind, "question": question, **_answer(conn, tenant_id, sender)})
+    assert tenant_id is not None
+    address = chat_address(chat_slug(conn, tenant_id) or "")
+    sender = _session_sender(trial.id, n)
+    message = InboundMessage(
+        phone_number_id=address,
+        wamid=f"web.prospect.{trial.id.hex}.{n}",
+        sender=sender,
+        timestamp=int(time.time()),
+        type="text",
+        text=question,
+    )
+    try:
+        with conn.transaction():
+            handle_inbound(
+                conn,
+                message,
+                channel=WebChannel(address),
+                agent=lambda c: build_agent(c, tenant_id),
+            )
+    except Exception as error:  # noqa: BLE001 — se informa: nunca se inventa una respuesta
+        logger.warning("Prueba %s: la pregunta %s falló: %s", trial.id, n, error)
+        return {"kind": kind, "question": question, "answer": None, "error": True}
+    return {"kind": kind, "question": question, **_answer(conn, tenant_id, sender)}
+
+
+def _archive(
+    conn: psycopg.Connection, tenant_id: uuid.UUID | None, answers: list[dict[str, Any]]
+) -> None:
+    from app.audit import log as audit_log
+
+    assert tenant_id is not None
     with tenant_scope(conn, tenant_id):
         cases = [str(a["case_id"]) for a in answers if a.get("case_id")]
         archived = conn.execute(
@@ -355,10 +401,6 @@ def run_questions(conn: psycopg.Connection, trial_id: uuid.UUID) -> None:
         audit_log.record(
             conn, tenant_id, case_id, "case_archived", {"motivo": "Preguntas para el prospecto"}
         )
-    conn.execute(
-        "update trials set progress = progress || %s where id = %s",
-        (Jsonb({"questions": answers}), trial_id),
-    )
 
 
 def _answer(conn: psycopg.Connection, tenant_id: uuid.UUID, sender: str) -> dict[str, Any]:
