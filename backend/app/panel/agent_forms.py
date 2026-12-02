@@ -306,7 +306,7 @@ if(tries++<40)setTimeout(wait,150)})()
 })();"""
 
 
-def preview_html(slug: str, language: str, company: str) -> str:
+def preview_html(slug: str, language: str, company: str, pase: str = "") -> str:
     return f"""<div class="card preview" id="brand-preview" data-lang="{esc(language)}">
 <h2 style="margin-top:0">Preview</h2>
 <p class="help">Your real chat. It updates as you type; nothing changes for customers until you
@@ -314,7 +314,7 @@ save.</p>
 <div id="widget-preview" style="width:100%;max-width:372px;height:540px;margin-top:10px"></div>
 <p class="muted small">Messages you send here show up in your Inbox as {esc(company)}'s chat.</p>
 </div><script src="/widget.js" data-chat="{esc(slug)}" data-mode="inline"
- data-target="#widget-preview"></script><script>{PREVIEW_JS}</script>"""
+ data-target="#widget-preview" data-pase="{esc(pase)}"></script><script>{PREVIEW_JS}</script>"""
 
 
 def sales_html(csrf: str, found: list[upsell.Rule], kinds: list[str]) -> str:

@@ -90,7 +90,7 @@ def test_un_pedido_ajeno_se_explica_aunque_diga_verificarlo(conn: psycopg.Connec
 # -- 3. consultar antes de modificar y explicar la regla ----------------------------------------
 def test_el_prompt_pide_consultar_antes_de_modificar_y_explicar_la_regla() -> None:
     system = prompt.system_prompt("Acme Store", "rioplatense", "nombre: x")
-    assert prompt.SYSTEM_PROMPT_VERSION == "system_v5"
+    assert prompt.SYSTEM_PROMPT_VERSION == "system_v6"
     assert "Antes de modificar un pedido, consultalo" in system
     assert "regla del negocio" in system and "ofrecé una alternativa" in system
 

@@ -148,6 +148,13 @@ MESSAGES: dict[str, dict[str, str]] = {
         "greeting": "¡Hola! Soy el asistente virtual de {empresa}. ¿En qué te puedo ayudar?",
         "chat_error": "Tuvimos un problema para responderte. Probá de nuevo en un rato.",
         "forbidden": "Este sitio no está habilitado para usar el chat.",
+        # Antes de salir en vivo (decisión 108).
+        "not_live_title": "El chat de {empresa} llega pronto",
+        "not_live_body": (
+            "{empresa} está preparando su asistente y todavía no atiende por acá. Volvé en unos "
+            "días o escribile por sus canales de siempre."
+        ),
+        "not_live_chat": "Este chat todavía no está disponible.",
         "limit_demo_session": (
             "Llegaste al límite de {limit} mensajes de esta conversación. "
             "¡Gracias por probar la demo!"
@@ -270,6 +277,13 @@ MESSAGES: dict[str, dict[str, str]] = {
         "greeting": "Hi! I'm the virtual assistant for {empresa}. How can I help you today?",
         "chat_error": "We had a problem replying. Please try again in a moment.",
         "forbidden": "This site isn't enabled to use the chat.",
+        # Before going live (decision 108).
+        "not_live_title": "{empresa}'s chat is coming soon",
+        "not_live_body": (
+            "{empresa} is getting its assistant ready and isn't answering here yet. Please check "
+            "back in a few days or reach them through their usual channels."
+        ),
+        "not_live_chat": "This chat isn't available yet.",
         "limit_demo_session": (
             "You've reached the {limit}-message limit for this conversation. Thanks for trying "
             "the demo!"
