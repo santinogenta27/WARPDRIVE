@@ -13,6 +13,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import nullcontext
+from datetime import timedelta
 from typing import Any
 
 import httpx
@@ -24,6 +25,7 @@ from app.agent import loop
 from app.agent.loop import AgentResult
 from app.channels.web.routes import WebDeps, web_deps
 from app.companies.agent import build_agent, build_guardian
+from app.companies.create import create_company
 from app.contacts import hash_phone
 from app.db.connection import tenant_scope
 from app.jobs.queue import Job
@@ -144,9 +146,11 @@ def box(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> Iterator[_
     service.reset_sandboxes()
     models.reset()
     outbox = _Outbox()
+    # El operador entra a la empresa de demo de la plataforma.
+    demo = create_company(conn, "Demo del operador", "demo@plataforma.example", "clave-demo-1")
     app.dependency_overrides[panel_deps] = lambda: PanelDeps(
         connection=lambda: nullcontext(conn),
-        tenant_id=None,
+        tenant_id=demo.tenant_id,
         guardian=build_guardian,
         embedder=lambda c: None,  # type: ignore[arg-type,return-value]
         kick_worker=lambda: None,
@@ -236,7 +240,8 @@ def test_el_operador_arma_la_prueba_y_el_link_anda_sin_login(
     # El borrado queda encolado para dentro de 14 días.
     (expire,) = _jobs(conn, f"trial-expire-{trial.id}")
     left = conn.execute("select run_after - now() from jobs where id = %s", (expire.id,)).fetchone()
-    assert left is not None and left[0].days == prospect.PROSPECT_DAYS - 1
+    days = timedelta(days=prospect.PROSPECT_DAYS)
+    assert left is not None and days - timedelta(minutes=5) < left[0] < days + timedelta(minutes=5)
 
     listing = operator.get("/panel/operator/prospects").text
     link = f"{BASE}/try/p/{code}"
