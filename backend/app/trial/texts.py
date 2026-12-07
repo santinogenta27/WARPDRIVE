@@ -196,6 +196,12 @@ T: dict[str, dict[str, str]] = {
             "I'm still loading {name}'s catalog, so I may not have that product yet. I'm still "
             "looking for it: could you tell me a bit more, like the brand, model or size?"
         ),
+        # La pregunta general por el catálogo (decisión 113).
+        "overview_collection": (
+            "Besides {collection}, which we were just looking at, {store} has more."
+        ),
+        "overview_intro": "These are the main categories at {store}:",
+        "overview_ask": "What are you looking for?",
         "summary": "Your trial so far",
         "summary_lead": "What the agent did in this trial, with your messages.",
         "summary_resolved": "Questions the agent resolved: {n}",
@@ -421,6 +427,10 @@ T: dict[str, dict[str, str]] = {
             "aparezca aún. Lo sigo buscando: ¿me das más detalles, como la marca, el modelo o el "
             "tamaño?"
         ),
+        # La pregunta general por el catálogo (decisión 113).
+        "overview_collection": "Además de {collection}, que veníamos viendo, {store} tiene más.",
+        "overview_intro": "Estas son las categorías principales de {store}:",
+        "overview_ask": "¿Qué estás buscando?",
         "summary": "Tu prueba hasta ahora",
         "summary_lead": "Lo que hizo el agente en esta prueba, con tus mensajes.",
         "summary_resolved": "Consultas que resolvió el agente: {n}",
