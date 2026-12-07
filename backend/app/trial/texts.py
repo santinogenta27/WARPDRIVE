@@ -50,22 +50,13 @@ T: dict[str, dict[str, str]] = {
         "site": "Your store's address",
         "placeholder": "yourstore.com",
         "email": "Your email",
+        "email_placeholder": "you@yourstore.com",
         "start": "Set up my trial",
         "fine": "One trial per store and per email. It deletes itself after 7 days.",
         "get_title": "What you'll get",
         "get_1": ("The agent reads your public pages: shipping, returns, FAQ and products."),
         "get_2": ("You try it with sample orders: tracking, offers and a refund that you approve."),
         "get_3": "It doesn't touch your real store and deletes itself after 7 days.",
-        "preview_label": "Example conversation",
-        "preview_store": "Your store",
-        "preview_online": "Assistant · online",
-        "preview_q": "Do you have this in M?",
-        "preview_a": (
-            "Yes! The Linen Shirt in size M is $49 and we have 3 left in stock. Here's your link "
-            "to buy it:"
-        ),
-        "preview_link": "Buy Linen Shirt · M · $49",
-        "preview_note": "An example. Your trial answers with your own products and policies.",
         "err_site": "The store address isn't valid. Write it like yourstore.com.",
         "err_not_found": (
             "We couldn't find the site {domain}. Check that it's spelled right, like yourstore.com."
@@ -275,6 +266,7 @@ T: dict[str, dict[str, str]] = {
         "site": "Dirección de tu tienda",
         "placeholder": "tutienda.com",
         "email": "Tu email",
+        "email_placeholder": "tu@tutienda.com",
         "start": "Armar mi prueba",
         "fine": "Una prueba por tienda y por email. Se borra sola a los 7 días.",
         "get_title": "Qué vas a obtener",
@@ -286,16 +278,6 @@ T: dict[str, dict[str, str]] = {
             "Lo probás con pedidos de ejemplo: seguimiento, ofertas y un reembolso que aprobás vos."
         ),
         "get_3": "No toca tu tienda real y se borra solo a los 7 días.",
-        "preview_label": "Conversación de ejemplo",
-        "preview_store": "Tu tienda",
-        "preview_online": "Asistente · en línea",
-        "preview_q": "¿La tienen en talle M?",
-        "preview_a": (
-            "¡Sí! La Camisa de lino en talle M sale $49 y nos quedan 3. Acá tenés el link para "
-            "comprarla:"
-        ),
-        "preview_link": "Comprar Camisa de lino · M · $49",
-        "preview_note": "Es un ejemplo. Tu prueba responde con tus productos y tus políticas.",
         "err_site": "La dirección de la tienda no es válida. Escribila como tutienda.com.",
         "err_not_found": (
             "No encontramos el sitio {domain}. Revisá que esté bien escrito, por ejemplo "

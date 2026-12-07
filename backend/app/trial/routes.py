@@ -52,10 +52,13 @@ a{color:var(--accent)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .topbar{max-width:1240px;margin:0 auto;padding:16px;display:flex;align-items:center;
 justify-content:space-between;gap:12px;flex-wrap:wrap}
-.logo{display:inline-flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none;
-font-weight:700;letter-spacing:-.01em;font-size:17px;min-width:0}
-.logo .mark{width:26px;height:26px;border-radius:8px;flex:none;
-background:linear-gradient(135deg,#fb923c,#ea580c);box-shadow:0 0 0 1px rgba(255,255,255,.08) inset}
+.logo { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px;
+letter-spacing: -0.01em; }
+.logo-mark { width: 30px; height: 30px; border-radius: 9px;
+background: linear-gradient(135deg, #f97316, #dc2626); display: grid; place-items: center;
+box-shadow: 0 0 18px rgba(249,115,22,0.45); }
+.logo-mark svg { width: 16px; height: 16px; }
+a.logo{color:var(--ink);text-decoration:none;min-width:0}.logo-mark{flex:none}
 .langs{display:inline-flex;align-items:center;gap:2px;padding:3px;border:1px solid var(--line);
 border-radius:999px;background:var(--card);font-size:13px;font-weight:600}
 .langs a{color:var(--muted);text-decoration:none;padding:4px 10px;border-radius:999px;
@@ -119,36 +122,20 @@ color:var(--muted)}
 .summary ul{margin:8px 0 12px;padding-left:18px}.summary li{margin:2px 0}
 .summary .quote{color:var(--muted);font-style:italic}
 .note{font-size:13px;color:var(--muted);margin:6px 0 0}
-.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,440px);gap:40px;
-align-items:center;margin-top:12px}
-.hero .card{padding:24px}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,440px);
+grid-template-rows:auto 1fr;grid-template-areas:"intro form" "gets form";column-gap:56px;
+align-items:start;margin-top:12px}
+.hero .intro{grid-area:intro}.hero .form{grid-area:form;margin:0;padding:24px}
+.hero .gets-box{grid-area:gets;margin-top:30px}
 .gets{list-style:none;margin:16px 0 0;padding:0;display:grid;gap:12px}
 .gets li{display:grid;grid-template-columns:32px minmax(0,1fr);gap:12px;align-items:start;
 color:var(--muted)}
 .gets .num{width:32px;height:32px;border-radius:10px;display:grid;place-items:center;
 background:var(--accent-soft);color:var(--accent);font-weight:700;font-size:14px}
-.below{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,440px);gap:40px;
-align-items:start;margin-top:32px}
-.phone{background:var(--card);border:1px solid var(--line);border-radius:20px;overflow:hidden;
-box-shadow:0 20px 60px rgba(0,0,0,.45)}
-.chat-head{display:flex;align-items:center;gap:10px;padding:14px 16px;
-border-bottom:1px solid var(--line);background:var(--raised)}
-.chat-head .avatar{width:34px;height:34px;border-radius:50%;flex:none;
-background:linear-gradient(135deg,#fb923c,#ea580c)}
-.chat-head b{display:block;font-size:15px}.chat-head small{color:var(--ok);font-size:12px}
-.msgs{display:flex;flex-direction:column;gap:10px;padding:16px}
-.msg{max-width:85%;padding:10px 14px;border-radius:16px;font-size:15px;margin:0;
-overflow-wrap:anywhere}
-.msg.me{align-self:flex-end;background:var(--accent);color:var(--accent-ink);
-border-bottom-right-radius:6px}
-.msg.bot{align-self:flex-start;background:var(--raised);border:1px solid var(--line);
-border-bottom-left-radius:6px}
-.msg.bot p{margin:0 0 10px}
-.buy{display:inline-block;padding:8px 14px;border-radius:999px;background:var(--accent);
-color:var(--accent-ink);font-weight:600;font-size:14px}
-@media (max-width:900px){.hero,.below{grid-template-columns:minmax(0,1fr);gap:24px}}
-@media (max-width:420px){main{padding:4px 12px 40px}.card,.hero .card{padding:16px}
-.topbar{padding:12px}.logo{font-size:15px}.msg{max-width:92%}}
+@media (max-width:860px){.hero{grid-template-columns:minmax(0,1fr);grid-template-rows:none;
+grid-template-areas:"intro" "form" "gets";row-gap:20px}.hero .gets-box{margin-top:12px}}
+@media (max-width:420px){main{padding:4px 12px 40px}.card,.hero .form{padding:16px}
+.topbar{padding:12px}}
 """
 
 # La pantalla de armado y la de falla (decisiones 089 y 099), con la marca del sitio (decisión 112).
@@ -201,6 +188,12 @@ FONTS = (
     '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
     '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;'
     '700&amp;display=swap">'
+)
+# El ícono del logo de enterprisedataai.com, igual que en el sitio.
+LOGO_MARK = (
+    '<span class="logo-mark"><svg viewBox="0 0 24 24" fill="none" stroke="#fff"'
+    ' stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<path d="M12 3l9 5-9 5-9-5 9-5z"></path><path d="M3 13l9 5 9-5"></path></svg></span>'
 )
 COOKIE = "edai_lang"  # el idioma elegido para la interfaz (decisión 112)
 COOKIE_SECONDS = 365 * 24 * 3600
@@ -274,8 +267,7 @@ def _layout(
     t = T[language]
     header = (
         f'<header class="topbar"><a class="logo" href="{esc(t["home_url"])}"'
-        f' aria-label="{esc(t["home_label"])}"><span class="mark" aria-hidden="true"></span>'
-        f"{esc(t['brand'])}</a>{switch}</header>"
+        f' aria-label="{esc(t["home_label"])}">{LOGO_MARK}{esc(t["brand"])}</a>{switch}</header>'
     )
     markup = (
         f'<!doctype html><html lang="{language}"><head><meta charset="utf-8">'
@@ -340,10 +332,10 @@ def _form_page(
         f'<li><span class="num" aria-hidden="true">{n}</span><span>{esc(t[f"get_{n}"])}</span></li>'
         for n in (1, 2, 3)
     )
-    body = f"""<div class="hero"><div>
+    body = f"""<div class="hero"><div class="intro">
 <span class="tag">{esc(t["trial_tag"])}</span>
 <h1>{esc(t["title"])}</h1><p class="lead">{esc(t["lead"])}</p></div>
-<div class="card">{alert}
+<div class="card form">{alert}
 <form method="post" action="/probar">
 <input type="hidden" name="t" value="{esc(form_stamp(time.time()))}">
 <input type="hidden" name="lang" value="{language}">
@@ -354,19 +346,12 @@ def _form_page(
  value="{esc(v.get("sitio", ""))}" autocomplete="url">
 <label for="email">{esc(t["email"])}</label>
 <input id="email" name="email" type="email" required maxlength="200"
- value="{esc(v.get("email", ""))}" autocomplete="email">
+ placeholder="{esc(t["email_placeholder"])}" value="{esc(v.get("email", ""))}"
+ autocomplete="email">
 <button class="full" type="submit">{esc(t["start"])}</button></form>
-<p class="muted small">{esc(t["fine"])}</p></div></div>
-<div class="below">
-<section aria-labelledby="gets"><h2 id="gets">{esc(t["get_title"])}</h2>
-<ol class="gets">{gets}</ol></section>
-<section aria-label="{esc(t["preview_label"])}"><div class="phone">
-<div class="chat-head"><span class="avatar" aria-hidden="true"></span><div>
-<b>{esc(t["preview_store"])}</b><small>{esc(t["preview_online"])}</small></div></div>
-<div class="msgs"><p class="msg me">{esc(t["preview_q"])}</p>
-<div class="msg bot"><p>{esc(t["preview_a"])}</p>
-<span class="buy">{esc(t["preview_link"])}</span></div></div></div>
-<p class="note">{esc(t["preview_note"])}</p></section></div>
+<p class="muted small">{esc(t["fine"])}</p></div>
+<section class="gets-box" aria-labelledby="gets"><h2 id="gets">{esc(t["get_title"])}</h2>
+<ol class="gets">{gets}</ol></section></div>
 <script>{FORM_JS}</script>"""
     return _layout(
         t["title"],
