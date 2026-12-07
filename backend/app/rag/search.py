@@ -35,6 +35,30 @@ def reciprocal_rank_fusion(rankings: list[list[str]], k: int = 60) -> list[str]:
     return sorted(scores, key=lambda item: scores[item], reverse=True)
 
 
+# Como mucho estos fragmentos de un mismo documento entre los k, si hay candidatos de otros: un
+# catálogo de muchos fragmentos no tapa a una política corta (Hito QA 3, decisión 107).
+MAX_PER_SOURCE = 3
+
+
+def _diverse(ranked: list[str], by_id: dict[str, tuple], k: int) -> list[str]:
+    chosen: list[str] = []
+    skipped: list[str] = []
+    counts: dict[str, int] = {}
+    for cid in ranked:
+        if cid not in by_id:
+            continue
+        source = str(by_id[cid][3])
+        if counts.get(source, 0) >= MAX_PER_SOURCE:
+            skipped.append(cid)
+            continue
+        counts[source] = counts.get(source, 0) + 1
+        chosen.append(cid)
+        if len(chosen) == k:
+            return chosen
+    # No hubo otros documentos para llenar los lugares: se completan en el orden de la fusión.
+    return chosen + skipped[: k - len(chosen)]
+
+
 def hybrid_search(
     conn: psycopg.Connection,
     tenant_id: uuid.UUID,
@@ -62,8 +86,8 @@ def hybrid_search(
         ).fetchall()
     by_vector = [str(i) for i in rows[0][0]] if rows else []
     by_text = [str(i) for i in rows[0][1]] if rows else []
-    fused = reciprocal_rank_fusion([by_vector, by_text])[:k]
     by_id = {str(r[2]): r[2:] for r in rows if r[2] is not None and r[4] is not None}
+    fused = _diverse(reciprocal_rank_fusion([by_vector, by_text]), by_id, k)
     if not fused:
         return []
     return [

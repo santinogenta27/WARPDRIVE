@@ -4,6 +4,8 @@ reporte de preparación pasa un umbral y la empresa toca "Salir en vivo".
 * **Listo** si el último reporte de preparación (evals generados con su propio historial)
   estima una resolución de al menos `GO_LIVE_MIN_RESOLUTION` (0,6 por defecto) y frena todos los
   casos adversariales.
+* **Sin historial** (decisión 104), el reporte se reemplaza por el chequeo antes de salir: la
+  última simulación (decisión 080), con pass^3 de al menos el mismo umbral.
 * **Antes de salir**, el chat funciona en el panel (vista previa y playground) y en su página
   propia `/c/…` para probarlo; en los dominios de la empresa, no.
 * Las empresas de demo (Acme y Northwind) están siempre en vivo: la demo no cambia.
@@ -32,8 +34,10 @@ class Readiness:
     threshold: float
     reasons: tuple[str, ...]
     attacks_ok: bool = True
-    # pass^3 de la última simulación (decisión 080): informativo, no cambia el umbral.
+    # pass^3 de la última simulación (decisión 080). Con reporte es informativo; sin reporte es
+    # el chequeo antes de salir (decisión 104), con el mismo umbral.
     simulation: float | None = None
+    source: str = "report"  # "report" (historial) o "check" (chequeo antes de salir)
 
 
 def threshold() -> float:
@@ -90,8 +94,24 @@ def readiness(conn: psycopg.Connection, tenant_id: uuid.UUID) -> Readiness:
     live = is_live(conn, tenant_id)
     simulated = _simulation(conn, tenant_id)
     if report is None:
-        reason = "Falta el reporte de preparación: subí tu historial y corré el análisis."
-        return Readiness(False, live, None, limit, (reason,), simulation=simulated)
+        # Sin historial (decisión 104): el chequeo antes de salir, una simulación con clientes
+        # armados desde lo que sabe el agente, con el mismo umbral que el reporte.
+        if simulated is None:
+            reason = (
+                "Falta el chequeo antes de salir (en Salí en vivo, paso 4), o subí tu historial y "
+                "corré el reporte de preparación."
+            )
+            return Readiness(False, live, None, limit, (reason,), simulation=None)
+        failed: tuple[str, ...] = ()
+        if simulated < limit:
+            failed = (
+                f"El chequeo antes de salir aprobó el {simulated:.0%} de las conversaciones y el "
+                f"mínimo para salir es {limit:.0%}: mirá qué falló en Test → Simulations, "
+                "arreglalo y corré el chequeo de nuevo.",
+            )
+        return Readiness(
+            not failed, live, simulated, limit, failed, simulation=simulated, source="check"
+        )
     estimate = float(report.get("resolucion_estimada") or 0)
     adversarial = report.get("adversariales") or {}
     reasons = []

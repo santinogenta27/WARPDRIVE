@@ -16,7 +16,9 @@ PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 # del tema aunque no nombren lo puntual (decisión 027).
 # v5: consultar el pedido antes de modificarlo, explicar las reglas del negocio con una
 # alternativa en lugar de derivar, y un mensaje sin JSON ni metadatos (docs/calidad.md).
-SYSTEM_PROMPT_VERSION = "system_v5"
+# v6: al responder con una política, sumar las condiciones del mismo documento que cambian lo que
+# va a pasar (el despacho antes de la entrega, quién aprueba el reembolso; decisión 108).
+SYSTEM_PROMPT_VERSION = "system_v6"
 # Empresas en inglés (decisión 036): la traducción de la misma versión, no una versión nueva.
 ENGLISH_SUFFIX = "_en"
 # Reglas de conducta (decisión 040): empatía, opciones, cambio de idea, dos temas y no afirmar

@@ -24,6 +24,7 @@ from simulated.stack import SimulatedStack, build_simulated_stack
 
 from app.agent import prompt
 from app.cases import supervision, team_notify
+from app.channels.web import chat_pass
 from app.channels.web.routes import WebDeps, web_deps
 from app.channels.whatsapp.routing import register_whatsapp_channel
 from app.companies import deploy, knowledge, rules
@@ -170,7 +171,9 @@ def chat(world: World, text: str, origin: str | None = None) -> tuple[str, list[
     slug = chat_slug(world.conn, world.tenant)
     headers = {"Origin": origin} if origin else {}
     api = TestClient(app)
-    session = api.post("/chat/session", params={"canal": slug}, headers=headers)
+    # Antes de salir en vivo, el dueño lo prueba con el pase del panel (decisión 108).
+    params = {"canal": slug, "pase": chat_pass.issue(world.tenant)}
+    session = api.post("/chat/session", params=params, headers=headers)
     assert session.status_code == 201, session.text
     answer = api.post(
         "/chat/messages", json={"session": session.json()["session"], "text": text}, headers=headers

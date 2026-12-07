@@ -213,7 +213,20 @@ def review(
     if call is None or verdict not in (APPROVE, REWRITE, ESCALATE):
         return Review(APPROVE, "", ms, response, error="sin_veredicto")
     reason = " ".join(str(call.input.get("motivo") or "").split())[:300]
+    # Decisión 107: un modelo chico a veces rechaza por "falta citar la fuente" aunque las
+    # fuentes vinieron en <fuentes_citadas>. Si todas las citadas son documentos de esta
+    # búsqueda, ese motivo se comprueba en código y no vale.
+    if verdict != APPROVE and CITATION_COMPLAINT.search(reason) and cited:
+        if all(source in documents for source in cited):
+            return Review(
+                APPROVE, f"(ignorado: las fuentes estaban citadas) {reason}", ms, response
+            )
     return Review(verdict, reason, ms, response)
+
+
+CITATION_COMPLAINT = re.compile(
+    r"fuentes?(\b|_)|\bcit(a|ar|e|ad[oa]s?)\b|sources?\b|\bcit(e|ed|ation)s?\b", re.IGNORECASE
+)
 
 
 def correction(reason: str, language: str) -> str:

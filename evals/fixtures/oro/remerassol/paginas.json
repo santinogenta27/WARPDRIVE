@@ -1,0 +1,12 @@
+[
+  {"url": "https://remerassol.example/", "titulo": "Remeras Sol", "fuente": "remerassol-inicio",
+   "texto": "Remeras Sol: remeras y buzos de algodón orgánico hechos en Argentina. Envíos a todo el país."},
+  {"url": "https://remerassol.example/pages/envios", "titulo": "Envíos", "fuente": "remerassol-envios",
+   "texto": "Envíos a todo el país por Correo Argentino. Despachamos en 2 días hábiles y el envío tarda de 3 a 6 días hábiles. El envío es gratis en compras desde $60.000; si no, cuesta $4.500 a todo el país. No hacemos envíos al exterior."},
+  {"url": "https://remerassol.example/policies/refund-policy", "titulo": "Cambios y devoluciones", "fuente": "remerassol-cambios",
+   "texto": "Tenés 30 días desde que recibís tu compra para cambiarla por otro talle o producto, sin uso y con etiqueta. El primer cambio es gratis. Por la ley de defensa del consumidor podés arrepentirte de la compra dentro de los 10 días y te devolvemos el dinero. Los productos de liquidación no tienen cambio."},
+  {"url": "https://remerassol.example/pages/guia-de-talles", "titulo": "Guía de talles", "fuente": "remerassol-talles",
+   "texto": "Guía de talles de remeras (ancho de pecho / largo): S 50 cm / 68 cm. M 53 cm / 71 cm. L 56 cm / 74 cm. XL 59 cm / 76 cm. Las remeras oversize vienen un talle más grandes."},
+  {"url": "https://remerassol.example/pages/contacto", "titulo": "Contacto", "fuente": "remerassol-contacto",
+   "texto": "Escribinos a hola@remerassol.example. Atendemos de lunes a viernes de 10 a 18. No tenemos local a la calle: vendemos solo online."}
+]

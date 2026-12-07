@@ -18,7 +18,7 @@ from simulated.stack import SimulatedStack, build_simulated_stack
 from test_panel_ingles import spanish_left
 
 from app import i18n
-from app.channels.web import widget
+from app.channels.web import chat_pass, widget
 from app.channels.web.routes import WebDeps, web_deps
 from app.companies import first_steps, rules
 from app.companies.create import Company, create_company
@@ -124,7 +124,8 @@ def test_cada_paso_se_marca_con_el_progreso_real(world: World) -> None:
     # El playground: el chat de la empresa respondió un mensaje.
     api = TestClient(app)
     slug = world.company.chat_slug
-    session = api.post(f"/chat/session?canal={slug}").json()["session"]
+    pase = chat_pass.issue(tenant)  # el playground lleva el pase del panel
+    session = api.post("/chat/session", params={"canal": slug, "pase": pase}).json()["session"]
     assert api.post("/chat/messages", json={"session": session, "text": "Hola"}).status_code == 200
     assert "playground" in done_keys(world)
 

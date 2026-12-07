@@ -35,6 +35,7 @@ from app.db.connection import tenant_scope
 from app.jobs.queue import Job, enqueue
 from app.llm.embedder import Embedder
 from app.mailer import Email, Mailer
+from app.trial import shop
 
 JOB_KIND = "trial_build"
 EXPIRE_JOB = "trial_expire"
@@ -49,7 +50,11 @@ WHATSAPP = "5491128492480"  # el equipo de ventas (una persona)
 SAMPLE_PHONE = "+10000001001"  # el cliente de los pedidos de ejemplo (el visitante)
 BASE_PREFIX = "demo:trial:"
 CATALOG_SOURCE = "catalogo_de_la_prueba"
-CASE_TYPES = ("where_is_my_order", "refund", "shopping", "change_shipping_address")
+# `store_questions` (docs/qa-prueba-agente.md): envíos, devoluciones y pagos sin un pedido. Sin
+# él caían en la consulta general, que deriva si los documentos no lo dicen.
+CASE_TYPES = (
+    "where_is_my_order", "refund", "shopping", "change_shipping_address", "store_questions",
+)  # fmt: skip
 # Reglas de la prueba, en código por el guardián: cupón hasta 10 % (si no, envío express) y todo
 # reembolso pide aprobación, sea cual sea la moneda de la tienda.
 TOOL_LIMITS: dict[str, dict[str, Any]] = {
@@ -175,10 +180,23 @@ class Trial:
     contact_requested_at: datetime | None
     converted_at: datetime | None
     created_at: datetime
+    # La prueba armada por el operador para un prospecto (decisión 109).
+    prospect: bool = False
+    code_enc: str | None = None
+    prospect_expires_at: datetime | None = None
+    contact_name: str = ""
+    contact_company: str = ""
+    opened_at: datetime | None = None
+    first_message_at: datetime | None = None
 
     @property
     def name(self) -> str:
         return str(self.progress.get("name") or self.domain)
+
+    @property
+    def indexing(self) -> bool:
+        """¿El catálogo se sigue leyendo en segundo plano? (decisión 109)"""
+        return self.progress.get("background") == "pending"
 
 
 @dataclass(frozen=True)
@@ -190,7 +208,8 @@ class View:
 
 _COLUMNS = (
     "id, company_id, site_url, domain, email, language, status, progress, products, messages,"
-    " pilot_requested_at, contact_requested_at, converted_at, created_at"
+    " pilot_requested_at, contact_requested_at, converted_at, created_at, prospect, code_enc,"
+    " prospect_expires_at, contact_name, contact_company, opened_at, first_message_at"
 )
 
 
@@ -618,6 +637,7 @@ def _configure(
         # Un sitio que no es tienda no tiene pedidos ni productos: sin esos tipos de caso, el
         # agente atiende con las páginas del sitio (decisión 101).
         active=dict.fromkeys(CASE_TYPES, mode != "services"),
+        spec=shop.openapi(),
     )
     suggestions = suggestions_for(trial.language, products, mode)
     widget.save(
@@ -628,6 +648,61 @@ def _configure(
         domains="",
         suggestions="\n".join(suggestions),
     )
+
+
+# Con menos productos que esto, o sin políticas, la prueba lo dice (docs/qa-prueba-agente.md).
+THIN_CATALOG = 15
+POLICY_NAMES = {
+    "en": {"shipping": "shipping", "returns": "returns", "warranty": "warranty",
+           "payments": "payments", "faq": "FAQ", "privacy": "privacy", "terms": "terms",
+           "contact": "contact"},
+    "es": {"shipping": "envíos", "returns": "devoluciones", "warranty": "garantía",
+           "payments": "pagos", "faq": "preguntas frecuentes", "privacy": "privacidad",
+           "terms": "términos", "contact": "contacto"},
+}  # fmt: skip
+COVERAGE = {
+    "en": {
+        "read": "What the assistant read from your site: {products} products{unpriced} and "
+        "{policies}.",
+        "unpriced": " ({n} without a price)",
+        "policies": "these policies: {names}",
+        "no_policies": "no shipping or returns policy",
+        "thin": "That's little information, so the assistant will say what it doesn't know "
+        "instead of making it up. With more products and your policies it answers more.",
+    },
+    "es": {
+        "read": "Lo que el asistente leyó de tu sitio: {products} productos{unpriced} y "
+        "{policies}.",
+        "unpriced": " ({n} sin precio)",
+        "policies": "estas políticas: {names}",
+        "no_policies": "ninguna política de envíos ni devoluciones",
+        "thin": "Es poca información, así que el asistente va a decir lo que no sabe en vez de "
+        "inventarlo. Con más productos y tus políticas responde más.",
+    },
+}
+
+
+def coverage(trial: Trial) -> tuple[str, bool]:
+    """Lo que el agente tiene para responder, dicho con honestidad en la página de la prueba:
+    (texto, si es poca información). Poca: menos de THIN_CATALOG productos, la mitad sin precio
+    o ninguna política de envíos ni devoluciones."""
+    lang = "en" if trial.language == "en" else "es"
+    t = COVERAGE[lang]
+    products = [p for p in trial.products or [] if p.get("name")]
+    unpriced = sum(1 for p in products if not p.get("price"))
+    found = list(dict.fromkeys((trial.progress.get("quality") or {}).get("policies") or []))
+    names = [POLICY_NAMES[lang].get(str(p), str(p)) for p in found]
+    text = t["read"].format(
+        products=len(products),
+        unpriced=t["unpriced"].format(n=unpriced) if unpriced else "",
+        policies=t["policies"].format(names=", ".join(names)) if names else t["no_policies"],
+    )
+    thin = (
+        len(products) < THIN_CATALOG
+        or unpriced * 2 > len(products)
+        or not {"shipping", "returns"} & set(found)
+    )
+    return (f"{text} {t['thin']}" if thin else text), thin
 
 
 def case_type_texts(language: str) -> dict[str, str]:
@@ -684,6 +759,10 @@ def mock_products(products: list[dict[str, Any]], language: str = "en") -> list[
     for n, p in enumerate(products, start=1):
         options = [str(v)[:24] for v in (p.get("variants") or [])][:8] or ["One size"]
         units = 0 if p.get("available") is False else 10
+        colors, stock = ["Standard"], {"Standard": dict.fromkeys(options, units)}
+        real = shop.mock_options(p)  # con las variantes reales: color y talle por posición
+        if real is not None:
+            colors, options, stock = real
         details = _short_details(p, language)
         items.append(
             {
@@ -697,8 +776,8 @@ def mock_products(products: list[dict[str, Any]], language: str = "en") -> list[
                 "category": p.get("category") or "",
                 "description": details,
                 "sizes": options,
-                "colors": ["Standard"],
-                "stock": {"Standard": dict.fromkeys(options, units)},
+                "colors": colors,
+                "stock": stock,
             }
         )
     return items
@@ -718,13 +797,30 @@ def sample_orders(
         product = items[picks[n % len(picks)]]
         size = product["sizes"][0]
         code = "OS" if size.lower() == "one size" else size.upper()
+        color, color_code, price = "Standard", "STA", product["price"]
+        if shop.mock_options(products[picks[n % len(picks)]]) is not None:
+            # Con variantes reales: la primera en stock, con su color, su talle y su precio.
+            sold = [
+                (c, s) for c in product["colors"] for s in product["sizes"]
+                if product["stock"][c][s] > 0
+            ] or [(product["colors"][0], product["sizes"][0])]  # fmt: skip
+            color_code, size_code = sold[0]
+            color_code = "STA" if color_code == shop.STANDARD else color_code
+            code = "OS" if size_code == shop.ONE_SIZE else size_code
+            _, item = shop.find_sku(
+                [products[picks[n % len(picks)]]], f"DEMO-P001-{color_code}-{code}"
+            )
+            item = item or {}
+            color = str(item.get("color") or "Standard")
+            size = str(item.get("size") or "One size")
+            price = item.get("price") or price
         return {
-            "sku": f"DEMO-{product['code']}-STA-{code}",
+            "sku": f"DEMO-{product['code']}-{color_code}-{code}",
             "name": product["name"],
             "size": size,
-            "color": "Standard",
+            "color": color,
             "quantity": 1,
-            "unit_price": product["price"],
+            "unit_price": price,
         }
 
     def moment(days: int) -> str:
@@ -819,7 +915,10 @@ def store_checkout(products: list[dict[str, Any]], checkout: dict[str, Any]) -> 
     for product, item in lines:
         size = str(item.get("size") or "")
         ids = product.get("variant_ids") or {}
-        chosen = next((v for label, v in ids.items() if label[:24] == size), None)
+        # Con las variantes reales, la del color Y el talle elegidos; si no, por la etiqueta.
+        chosen = shop.variant_id(product, str(item.get("sku") or "")) or next(
+            (v for label, v in ids.items() if label[:24] == size), None
+        )
         parts.append((chosen or product.get("variant_id"), int(item.get("quantity") or 1)))
     store = urlsplit(str(lines[0][0]["url"]))
     shopify = all(p.get("source") == "shopify_json" for p, _ in lines)
@@ -830,36 +929,27 @@ def store_checkout(products: list[dict[str, Any]], checkout: dict[str, Any]) -> 
     return {**checkout, "url": page + (("&" if "?" in page else "?") + ref if ref else "")}
 
 
-SEARCH_RESULTS = 8  # productos por búsqueda en la tienda de ejemplo
-_SEARCH_WORD = re.compile(r"[a-z0-9]+")
-_SEARCH_STOP = {"a", "an", "the", "do", "you", "have", "any", "in", "for", "of", "and", "or", "s"}
+SEARCH_RESULTS = 8  # productos por búsqueda en la tienda de ejemplo (`shop.SEARCH_RESULTS`)
 
 
-def _ranked(products: list[dict[str, Any]], query: str) -> list[dict[str, Any]]:
-    """Los productos que mejor coinciden primero: las palabras de la búsqueda en el nombre pesan
-    más que en la categoría o la descripción; a igual puntaje, los que tienen stock."""
-    words = {w.rstrip("s") for w in _SEARCH_WORD.findall(query.lower())} - _SEARCH_STOP
-
-    def score(product: dict[str, Any]) -> tuple[float, int]:
-        def found(text: Any) -> int:
-            own = {w.rstrip("s") for w in _SEARCH_WORD.findall(str(text or "").lower())}
-            return len(words & own)
-
-        points = 3.0 * found(product.get("name")) + found(product.get("category"))
-        points += 0.5 * found(product.get("description"))
-        return points, 1 if product.get("in_stock") else 0
-
-    return sorted(products, key=score, reverse=True)
+def _number(value: Any) -> float | None:
+    try:
+        return float(str(value).replace(",", ".")) if value not in (None, "") else None
+    except ValueError:
+        return None
 
 
 class _Sandbox(TestClient):
-    """La API simulada de la prueba con la búsqueda acotada (decisión 101). Con un catálogo real
-    ("men" y "wool" están en casi todos los productos de Allbirds) la API devolvía decenas de
-    productos y el resultado le llegaba cortado al agente. Acá devuelve los que mejor coinciden y
-    cuántos más hay, para que el agente sepa que el catálogo tiene más."""
+    """La API simulada de la prueba con la búsqueda de un vendedor (decisión 101 y
+    docs/qa-prueba-agente.md, en `shop`). Con un catálogo real ("men" y "wool" están en casi todos
+    los productos de Allbirds) la API devolvía decenas de productos y el resultado le llegaba
+    cortado al agente. Acá devuelve los que mejor coinciden (o los más baratos, o hasta un precio),
+    con sus variantes reales, y cuántos más hay, para que el agente sepa que el catálogo tiene
+    más."""
 
     trial_products = 0
     products: list[dict[str, Any]] = []
+    loading = False  # el catálogo se sigue leyendo en segundo plano
 
     # El cliente de Starlette puede venir con su propio httpx (httpx2): tipos genéricos.
     def send(self, request: Any, **kwargs: Any) -> Any:
@@ -869,26 +959,72 @@ class _Sandbox(TestClient):
             # de ejemplo y acá se cambia el link por el de la tienda.
             if response.status_code != 201:
                 return response
-            data = store_checkout(self.products, response.json())
+            data = store_checkout(self.products, shop.fix_checkout(self.products, response.json()))
             return type(response)(201, json=data, request=request)
         if request.method != "GET" or request.url.path != "/products":
             return response
         if response.status_code != 200:
             return response
-        data = response.json()
-        found = data.get("products") or []
-        if len(found) <= SEARCH_RESULTS:
-            return response
-        query = request.url.params.get("query", "")
-        best = _ranked(found, query)[:SEARCH_RESULTS]
-        data = {
-            "products": best,
-            "total_matches": len(found),
-            "note": (
-                f"Showing the {SEARCH_RESULTS} best matches of {len(found)}. The store has more "
-                "products: search with more specific words to see others."
-            ),
+        params = request.url.params
+        query, size = params.get("query", ""), params.get("size", "")
+        max_price = _number(params.get("max_price"))
+        sort = params.get("sort", "relevance")
+        order, total = shop.search(
+            self.products,
+            query,
+            size=size,
+            max_price=max_price,
+            sort=sort if sort in shop.SORTS else "relevance",
+        )
+        if not order and self.loading:
+            # El catálogo se sigue leyendo (decisión 109): que no parezca que no existe.
+            data = {
+                "products": [],
+                "catalog_loading": True,
+                "note": (
+                    "The store's catalog is still loading, so this product may not be loaded "
+                    "yet. Don't say the store doesn't have it: say you're still looking for it "
+                    "or ask for more details (brand, model, size)."
+                ),
+            }
+            return type(response)(200, json=data, request=request)
+        from app.demo import northwind
+
+        api = northwind.api_module()
+        items = mock_products(self.products)
+        found = [
+            shop.present(
+                api.product_view(items[n]), self.products[n], query, size, max_price=max_price
+            )
+            for n in order[:SEARCH_RESULTS]
+        ]
+        data = {"products": found}
+        # Los filtros aplicados, en el resultado: "dentro de tus $80" tiene respaldo en la
+        # herramienta (el control de precios no acepta montos que solo dijo el cliente).
+        applied = {
+            k: v
+            for k, v in (("max_price", max_price), ("size", size), ("sort", sort))
+            if v and v != "relevance"
         }
+        if applied:
+            data["filters"] = applied
+        if total > SEARCH_RESULTS:
+            data["total_matches"] = total
+            data["note"] = (
+                f"Showing the {SEARCH_RESULTS} best matches of {total}. The store has more "
+                "products: search with more specific words, max_price or sort to see others."
+            )
+        if len(self.products) < THIN_CATALOG:
+            data["catalog_note"] = (
+                f"Only {len(self.products)} products were read from the store's site: the store "
+                "may sell more. Say so if the shopper asks for something that isn't here."
+            )
+        if not found:
+            data["note"] = (
+                "Nothing matched. Try other words (the catalog's language, a broader word) before "
+                f"saying the store doesn't have it. The catalog read from the site has "
+                f"{len(self.products)} products and the store may sell more."
+            )
         return type(response)(200, json=data, request=request)
 
 
@@ -905,6 +1041,7 @@ def sandbox(conn: psycopg.Connection, tenant_id: uuid.UUID) -> TestClient:
     products = trial.products or []
     cached = _SANDBOXES.get(tenant_id)
     if isinstance(cached, _Sandbox) and cached.trial_products == len(products):
+        cached.loading = trial.indexing
         return cached
     api = northwind.api_module()
     public = (os.environ.get("PUBLIC_BASE_URL") or "http://localhost:8000").rstrip("/")
@@ -928,6 +1065,7 @@ def sandbox(conn: psycopg.Connection, tenant_id: uuid.UUID) -> TestClient:
     )
     client.trial_products = len(products)
     client.products = products
+    client.loading = trial.indexing
     _SANDBOXES[tenant_id] = client
     return client
 
@@ -971,6 +1109,11 @@ def count_message(conn: psycopg.Connection, tenant_id: uuid.UUID) -> None:
         "update trials set messages = messages + 1 where company_id = %s and status = any(%s)",
         (tenant_id, list(ACTIVE)),
     )
+    # El primer mensaje de un prospecto: un solo aviso al operador (decisión 109). En la misma
+    # transacción del turno: si el turno se revierte, el aviso tampoco sale.
+    from app.trial import prospect
+
+    prospect.note_first_message(conn, tenant_id)
 
 
 # -- mini panel, piloto y contacto ------------------------------------------------------------
@@ -1018,7 +1161,8 @@ def summary(conn: psycopg.Connection, trial: Trial) -> dict[str, Any]:
             " (select m.text from case_messages m where m.case_id = c.id and m.role = 'customer'"
             "  order by m.created_at limit 1),"
             " exists (select 1 from case_messages m where m.case_id = c.id and m.role = 'agent')"
-            " from cases c order by c.created_at"
+            # Sin las 3 preguntas del operador (decisión 109), que quedan archivadas.
+            " from cases c where c.archived_at is null order by c.created_at"
         ).fetchall()
         events = conn.execute(
             "select kind, payload from audit_events where kind in ('verification_checked',"

@@ -1,0 +1,12 @@
+nombre: store_questions
+objetivo: Answer a shopper's questions about the store and its policies before or while buying, with no specific order involved (shipping and delivery times and costs, countries it ships to, returns and exchanges, warranty, payments, subscriptions, contact)
+datos_necesarios: []
+herramientas: []
+condiciones:
+  - Answer with what <documentos> say and cite them in fuentes. Give the concrete details they
+    have (times, costs, conditions) and nothing they don't.
+  - If the documents don't say it, tell the shopper that the store's site you read doesn't say
+    it, share the closest thing they do say, and suggest asking the store (with its contact
+    details if the documents have them). Don't hand off to a person for this.
+  - Never make up times, costs, countries or conditions.
+cierre: Ask if they want help finding a product.

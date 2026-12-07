@@ -221,6 +221,7 @@ ICONS = {
     "knowledge": "M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5zm0 0A2.5 2.5 0 0 0 6.5"
     " 22H20v-5M8 7h8M8 11h6",
     "deploy": "M22 2 11 13M22 2l-7 20-4-9-9-4z",
+    "golive": "M9 12l2 2 4-4m6 2a9 9 0 1 1-18 0 9 9 0 0 1 18 0",
     "test": "M9 3h6m-5 0v6l-5.5 10a1 1 0 0 0 .9 1.5h13.2a1 1 0 0 0 .9-1.5L14 9V3M7 15h10",
     "insights": "M3 3v18h18M7 15l4-4 3 3 5-6",
     "settings": "M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M1 14h6m2-6h6m2 8h6",
@@ -272,6 +273,8 @@ SECTIONS: list[tuple[str, str, str, list[Tab]]] = [
             ("agent/language", "Language", "/panel/agent/language"),
         ],
     ),
+    # El asistente paso a paso para salir en vivo (decisión 104), arriba de todo lo demás.
+    ("golive", "Go live", "/panel/go-live", []),
     ("knowledge", "Knowledge", "/panel/knowledge", []),
     ("deploy", "Deploy", "/panel/deploy", []),
     (
@@ -310,12 +313,16 @@ SECTIONS: list[tuple[str, str, str, list[Tab]]] = [
 OPERATOR: list[tuple[str, str, str, str]] = [
     ("operator/companies", "Companies", "/panel/operator/companies", "companies"),
     ("operator/trials", "Trials", "/panel/operator/trials", "trials"),
+    ("operator/prospects", "Prospect trials", "/panel/operator/prospects", "trials"),
     ("operator/billing", "Billing", "/panel/operator/billing", "billing"),
     ("operator/behind", "Behind the scenes", "/panel/operator/behind", "behind"),
 ]
 # Lo que una persona del equipo (rol `agent`) no ve ni puede abrir (decisión 058). Incluye los
 # segmentos de las direcciones de los formularios de antes, que siguen sirviendo.
-ADMIN_ONLY = {"knowledge", "agent", "deploy", "settings", "onboarding", "configuracion", "equipo"}
+ADMIN_ONLY = {
+    "knowledge", "agent", "deploy", "settings", "onboarding", "configuracion", "equipo",
+    "golive", "go-live",  # la clave del menú y la ruta del asistente (decisión 104)
+}  # fmt: skip
 # Aprobaciones pendientes de la empresa de la sesión: `enter` lo fija en cada pedido.
 PENDING: ContextVar[int] = ContextVar("panel_pending", default=0)
 # ¿Es una empresa de demo nuestra (Acme, Northwind)? Su usuario ve "Behind the scenes".

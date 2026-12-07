@@ -548,6 +548,18 @@ def run_build(
             _notify_operator(conn, trial_id, mailer, link)
             checkpoint()
         return
+    if trial.prospect:
+        # La prueba de un prospecto (decisión 109): el aviso "lista" no le llega a él (se la
+        # manda el operador) y se encolan las 3 preguntas con las respuestas del agente.
+        from app.trial import prospect
+
+        built = service.get(conn, trial_id)
+        if built is not None and built.status == "ready":
+            prospect.enqueue_questions(conn, trial_id)
+        if mailer is not None:
+            _notify_operator(conn, trial_id, mailer, link)
+        checkpoint()
+        return
     if mailer is not None:
         if link:
             _notify_ready(conn, trial_id, mailer, link)
@@ -1065,8 +1077,13 @@ def operator_report(trial: service.Trial, link: str | None) -> tuple[str, str]:
     if trial.status == "failed":
         status += f" ({progress.get('error_code') or 'internal'})"
     subject = f"Prueba gratis armada: {trial.name} · {trial.domain}"
+    lead = "Alguien armó una prueba gratis."
+    if trial.prospect:
+        subject = f"Prueba para el prospecto armada: {trial.name} · {trial.domain}"
+        lead = "La prueba para el prospecto está armada. Las 3 preguntas salen en el panel."
+        link = None  # el link es /try/p/…: se copia desde el panel
     lines = [
-        "Alguien armó una prueba gratis.",
+        lead,
         "",
         f"Tienda: {trial.name} ({trial.site_url})",
         f"Email: {trial.email}",
@@ -1137,6 +1154,17 @@ def run_job(
     from app.trial import keys
 
     payload = job.payload
+    if payload.get("phase") in ("questions", "notify"):  # la prueba de un prospecto (109)
+        from app.mailer import mailer_from_env
+        from app.trial import prospect
+
+        trial_id = uuid.UUID(str(payload["trial_id"]))
+        if payload["phase"] == "questions":
+            prospect.run_questions(conn, trial_id, int(payload.get("wait") or 0))
+        else:
+            event = str(payload.get("event") or "")
+            prospect.send_notice(conn, trial_id, event, mailer or mailer_from_env())
+        return
     if embedder is None:
         embedder = keys.trial_embedder(PostgresUsageRecorder(conn))
     if payload.get("phase") == "rest":

@@ -1092,3 +1092,22 @@ python evals/rag_recall.py
 Para probar el Hito 6 a mano: `make api`, entrá a `http://localhost:8000/panel` con `PANEL_EMAIL` y `PANEL_PASSWORD`, creá una empresa en **Empresas** y seguí `docs/demo.md`, sección 6.
 
 Para ver el agente en acción sin claves, `evals/simulated/stack.py` arma todo el sistema con Acme: `build_simulated_stack(conn).send("lucia", "¿Dónde está mi pedido 1001?")`.
+
+## Hito QA 3: fácil de conectar y verificado (30/11/2026)
+
+Sobre `hito-13`, PR #83 a #88. Informe: `docs/listo-para-vender-qa3.md`. Decisiones: 104 a 107.
+
+- **Parte 1, conectar:**
+  - asistente `/panel/go-live`;
+  - carga de la web en segundo plano;
+  - salir en vivo sin historial;
+  - guías visuales, "send to my developer" y "check my installation";
+  - un clic para Shopify y Tiendanube, cuando se creen las apps.
+
+  Auditoría antes y después en `docs/qa3-conexion.md`.
+- **Parte 2, verificar:** criterios en `docs/qa3-criterios.md` y set de oro en `evals/oro.py` (122 conversaciones).
+  - Simulado: 0 críticas.
+  - Modelo real gratis, nivel a: 35 de 80 casos, 0 críticas.
+  - Se agotó la cuota.
+
+  Para retomar: `python evals/oro.py --real --level a`, contra staging.

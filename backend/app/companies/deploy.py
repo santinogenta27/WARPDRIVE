@@ -128,9 +128,13 @@ def add_store_domains(
 
 
 # -- revisar la instalación ----------------------------------------------------------------------
+PASSWORD_PAGE = re.compile(r"""<form[^>]+action=["'](?:https?://[^"']+)?/password["']""", re.I)
+
+
 @dataclass(frozen=True)
 class InstallCheck:
-    status: str  # "loaded", "found", "missing", "no_domains" o "unreachable"
+    # "loaded", "found", "linked", "password", "missing", "no_domains" o "unreachable"
+    status: str
     domain: str = ""
 
 
@@ -153,6 +157,8 @@ def check_install(
         return InstallCheck("no_domains")
     get = fetch or _fetch
     pattern = re.compile(rf'data-chat=["\']{re.escape(slug)}["\']')
+    # Un link a la página del chat (el botón "Chat with us" del menú, decisión 104).
+    link = re.compile(rf'href=["\'][^"\']*/c/{re.escape(slug)}["\'/?#]')
     reached = ""
     for domain in domains:
         try:
@@ -160,8 +166,13 @@ def check_install(
         except (httpx.HTTPError, net.UnsafeURL, net.ResponseTooLarge, ValueError):
             continue
         reached = reached or domain
+        # La tienda con contraseña (Shopify antes de abrir): nadie ve el chat todavía (106).
+        if PASSWORD_PAGE.search(page[:200_000]):
+            return InstallCheck("password", domain)
         if pattern.search(page):
             return InstallCheck("found", domain)
+        if link.search(page):
+            return InstallCheck("linked", domain)
     return InstallCheck("missing", reached) if reached else InstallCheck("unreachable", domains[0])
 
 

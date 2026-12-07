@@ -287,7 +287,7 @@ are added automatically. Use *.yourstore.com for every subdomain.</p>
 <button type="submit">Save domains</button></form>
 <form method="post" action="/panel/deploy/check-install" class="row" style="margin-top:14px">
 {_csrf(ctx)}<button class="primary" type="submit">Check installation</button>
-<a class="small" href="/c/{esc(slug)}" target="_blank" rel="noopener">Open your chat page</a>
+<a class="small" href="/panel/chat-page" target="_blank" rel="noopener">Open your chat page</a>
 </form><script>{COPY_JS}</script>"""
 
 
@@ -344,6 +344,12 @@ CHECK = {
         "warning",
         "We found the code on {domain}, but the chat hasn't loaded there yet. Open your site in "
         "a browser and check again.",
+    ),
+    "linked": ("ok", "Your chat link is on {domain}: customers open the chat from your menu."),
+    "password": (
+        "error",
+        "Your store on {domain} is password protected, so customers can't see it yet. Remove "
+        "the password when you open your store and check again.",
     ),
     "missing": (
         "error",

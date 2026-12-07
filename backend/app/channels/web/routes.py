@@ -45,7 +45,7 @@ from app.agent.loop import Agent
 from app.channels import links
 from app.channels.base import InboundMessage, InvalidSignature
 from app.channels.inbound import handle_inbound
-from app.channels.web import widget
+from app.channels.web import chat_pass, widget
 from app.companies import first_steps
 from app.channels.web.channel import (
     _TOKEN,
@@ -255,11 +255,19 @@ NO_JS = {
 
 
 def _shell(
-    name: str, slug: str, note: str, accent: str, language: str = "es", *, plain: bool = False
+    name: str,
+    slug: str,
+    note: str,
+    accent: str,
+    language: str = "es",
+    *,
+    plain: bool = False,
+    pase: str = "",
 ) -> HTMLResponse:
     """La página del chat: un marco que carga `/widget.js` en modo página. Es el mismo widget
     que se instala en el sitio de un cliente, así las dos se ven iguales. `plain`: sin el
-    nombre de la empresa en el título (no se pudo cargar)."""
+    nombre de la empresa en el título (no se pudo cargar). `pase`: el del panel, para probar
+    antes de salir en vivo (decisión 108)."""
     text = (STATIC / "page.html").read_text(encoding="utf-8")
     title = (
         i18n.text(language, "page_title_plain")
@@ -273,6 +281,7 @@ def _shell(
         "accent": accent.lstrip("#"),
         "lang": i18n.normalize(language),
         "nojs": NO_JS[i18n.normalize(language)],
+        "pase": pase,
     }
     for key, value in values.items():
         text = text.replace("{{" + key + "}}", html.escape(value, quote=True))
@@ -305,16 +314,38 @@ def page(deps: Deps) -> HTMLResponse:
 
 
 @router.get("/c/{slug}", response_class=HTMLResponse, include_in_schema=False)
-def company_chat(slug: str, deps: Deps) -> HTMLResponse:
+def company_chat(slug: str, deps: Deps, pase: str = "") -> HTMLResponse:
     """El chat de una empresa en una página propia. El enlace lleva una parte al azar: no se
-    adivina."""
+    adivina. Antes de salir en vivo, solo con el pase del panel (decisión 108); sin él, un
+    aviso amable."""
     with deps.connection() as conn:
         tenant_id = _channel_tenant(conn, slug)
         if tenant_id is None:
             raise HTTPException(status_code=404, detail="Chat inexistente")
         found = widget.load(conn, tenant_id)
+        open_ = chat_pass.allowed(conn, tenant_id, pase)
+    if not open_:
+        return not_live_page(found.name, found.language, found.accent)
     note = i18n.text(found.language, "page_note", empresa=found.name)
-    return _shell(found.name, slug, note, found.accent, found.language)
+    return _shell(found.name, slug, note, found.accent, found.language, pase=pase)
+
+
+def not_live_page(name: str, language: str, accent: str) -> HTMLResponse:
+    """El aviso del chat de una empresa que todavía no salió en vivo (decisión 108)."""
+    lang = i18n.normalize(language)
+    title = html.escape(i18n.text(lang, "not_live_title", empresa=name))
+    body = html.escape(i18n.text(lang, "not_live_body", empresa=name))
+    color = html.escape(accent if accent.startswith("#") else f"#{accent}")
+    page = f"""<!doctype html><html lang="{lang}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><title>{title}</title>
+<style>body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4f5f7;
+font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:#1f2430}}
+main{{max-width:420px;margin:24px;padding:28px;background:#fff;border-radius:16px;
+border-top:4px solid {color};box-shadow:0 8px 30px rgba(0,0,0,.08)}}h1{{font-size:20px;margin:0 0 8px}}
+p{{margin:0;color:#4b5260}}</style></head>
+<body><main role="status"><h1>{title}</h1><p>{body}</p></main></body></html>"""
+    return HTMLResponse(page, headers={"Cache-Control": "no-cache"})
 
 
 # -- widget instalable (decisión 031) --------------------------------------------------------
@@ -431,9 +462,10 @@ def widget_logo(slug: str, deps: Deps) -> Response:
 
 @router.post("/chat/session", status_code=201)
 def create_session(
-    request: Request, response: Response, deps: Deps, canal: str = ""
+    request: Request, response: Response, deps: Deps, canal: str = "", pase: str = ""
 ) -> dict[str, Any]:
-    """Sesión nueva en el chat de la demo o, con `canal`, en el de una empresa."""
+    """Sesión nueva en el chat de la demo o, con `canal`, en el de una empresa. Antes de salir
+    en vivo, solo con el pase del panel (decisión 108)."""
     if canal and not _SLUG.match(canal):
         raise HTTPException(status_code=404, detail="Chat inexistente")
     address = f"{WEB_PREFIX}{canal}" if canal else deps.address
@@ -444,6 +476,9 @@ def create_session(
             response.headers.update(_cors(request, widget.live_domains(conn, tenant_id)))
         except OriginNotAllowed as error:
             raise HTTPException(status_code=403, detail=FORBIDDEN) from error
+        if not chat_pass.allowed(conn, tenant_id, pase):
+            language = widget.load(conn, tenant_id).language
+            raise HTTPException(status_code=403, detail=i18n.text(language, "not_live_chat"))
         with tenant_scope(conn, tenant_id):
             conn.execute(
                 "insert into web_sessions (tenant_id, token_hash) values (%s, %s)",

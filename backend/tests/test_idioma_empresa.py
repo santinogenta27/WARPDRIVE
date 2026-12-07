@@ -29,6 +29,7 @@ from app.agent.loop import (
     VERIFICATION_TALK_EN,
 )
 from app.cases import closing, csat
+from app.channels.web import chat_pass
 from app.channels.web.routes import STATIC, WebDeps, limit_message, quick_replies, web_deps
 from app.channels.whatsapp.routing import register_whatsapp_channel
 from app.companies.create import create_company
@@ -125,7 +126,7 @@ def test_el_prompt_en_ingles_es_la_misma_version() -> None:
     spanish = template.read_text(encoding="utf-8")
     english = template.with_name(f"{prompt.SYSTEM_PROMPT_VERSION}_en.txt").read_text("utf-8")
     assert english.count("\n- ") == spanish.count("\n- ")  # las mismas reglas, traducidas
-    assert prompt.SYSTEM_PROMPT_VERSION == "system_v5"
+    assert prompt.SYSTEM_PROMPT_VERSION == "system_v6"
     # Las reglas de conducta del Hito 8 (decisión 040) van aparte y solo en inglés.
     built = prompt.system_prompt("Northwind", "english", "nombre: x")
     assert prompt.conduct_rules() in built
@@ -441,7 +442,8 @@ def test_el_chat_de_una_empresa_en_ingles(web: dict[str, object]) -> None:
     assert isinstance(conn, psycopg.Connection) and isinstance(client, TestClient)
     slug = company.chat_slug  # type: ignore[attr-defined]
     i18n.set_language(conn, company.tenant_id, "en")  # type: ignore[attr-defined]
-    page = client.get(f"/c/{slug}").text
+    pase = chat_pass.issue(company.tenant_id)  # type: ignore[attr-defined]
+    page = client.get(f"/c/{slug}", params={"pase": pase}).text
     assert '<html lang="en">' in page
     assert "<title>North Shop · Customer support</title>" in page
     assert 'data-note="North Shop chat"' in page and 'data-lang="en"' in page
@@ -457,7 +459,8 @@ def test_el_chat_en_espanol_no_cambia(web: dict[str, object]) -> None:
     company, client = web["company"], web["client"]
     assert isinstance(client, TestClient)
     slug = company.chat_slug  # type: ignore[attr-defined]
-    page = client.get(f"/c/{slug}").text
+    pase = chat_pass.issue(company.tenant_id)  # type: ignore[attr-defined]
+    page = client.get(f"/c/{slug}", params={"pase": pase}).text
     assert '<html lang="es">' in page and "North Shop · Atención al cliente" in page
     config = client.get(f"/chat/widget/config?canal={slug}").json()
     assert config["lang"] == "es" and config["greeting"].startswith("¡Hola! Soy el asistente")
@@ -467,7 +470,11 @@ def test_los_mensajes_del_chat_en_ingles(web: dict[str, object]) -> None:
     company, conn, client = web["company"], web["conn"], web["client"]
     assert isinstance(conn, psycopg.Connection) and isinstance(client, TestClient)
     i18n.set_language(conn, company.tenant_id, "en")  # type: ignore[attr-defined]
-    session = client.post(f"/chat/session?canal={company.chat_slug}").json()["session"]  # type: ignore[attr-defined]
+    pase = chat_pass.issue(company.tenant_id)  # type: ignore[attr-defined]
+    session = client.post(
+        "/chat/session",
+        params={"canal": company.chat_slug, "pase": pase},  # type: ignore[attr-defined]
+    ).json()["session"]
     stream = client.post("/chat/messages", json={"session": session, "text": "Hi there"}).text
     events = re.findall(r"event: (\w+)\ndata: (.*)\n", stream)
     assert [name for name, _ in events][0] == "typing"

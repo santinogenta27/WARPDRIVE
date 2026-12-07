@@ -17,7 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 from simulated.stack import SimulatedStack, build_simulated_stack
 
-from app.channels.web import widget
+from app.channels.web import chat_pass, widget
 from app.channels.web.routes import STATIC, WebDeps, web_deps
 from app.channels.whatsapp.routing import register_whatsapp_channel
 from app.companies.create import chat_slug, create_company
@@ -198,7 +198,8 @@ def test_el_indicador_de_escribiendo_va_sin_burbuja_con_una_marca_que_respira() 
 
 
 def test_la_pagina_de_la_empresa_y_la_de_la_demo_usan_el_mismo_widget(world: World) -> None:
-    company = world.api.get(f"/c/{world.norte_slug}")
+    pase = chat_pass.issue(world.norte)  # antes de salir en vivo (decisión 108)
+    company = world.api.get(f"/c/{world.norte_slug}", params={"pase": pase})
     assert company.status_code == 200
     assert f'data-chat="{world.norte_slug}"' in company.text
     assert 'src="/widget.js"' in company.text and 'data-mode="page"' in company.text

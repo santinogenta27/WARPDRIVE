@@ -24,6 +24,7 @@ from test_empresas import (  # noqa: F401 — `world` es la fixture de test_empr
     world,
 )
 
+from app.channels.web import chat_pass
 from app.companies import delete
 from app.companies.create import chat_slug, create_company
 from app.db.connection import tenant_scope
@@ -67,7 +68,8 @@ def fill_norte(world: World) -> tuple[TestClient, uuid.UUID]:  # noqa: F811
     )
     chat = TestClient(app)
     slug = chat_slug(world.conn, tenant_id)
-    session = chat.post("/chat/session", params={"canal": slug}).json()["session"]
+    pase = chat_pass.issue(tenant_id)  # el dueño lo prueba antes de salir en vivo
+    session = chat.post("/chat/session", params={"canal": slug, "pase": pase}).json()["session"]
     chat.post("/chat/messages", json={"session": session, "text": "¿Cuánto tarda el envío?"})
     return norte, tenant_id
 

@@ -14,6 +14,9 @@
   var embedded = mode !== "float";
   var KEY = "edai-chat-" + (slug || "demo");
   var canal = slug ? "?canal=" + encodeURIComponent(slug) : "";
+  // El pase del panel para probar el chat antes de salir en vivo (decisión 108).
+  var pase = attr("pase", "");
+  var sessionQuery = canal + (pase ? (canal ? "&" : "?") + "pase=" + encodeURIComponent(pase) : "");
 
   // Textos en el idioma de la empresa (decisión 036). Hasta leer la configuración, el de
   // data-lang o el de la página.
@@ -627,7 +630,7 @@ transition-duration:.01ms!important}
 
   // -- red ---------------------------------------------------------------------------------
   function newSession() {
-    return fetch(base + "/chat/session" + canal, { method: "POST" }).then(function (r) {
+    return fetch(base + "/chat/session" + sessionQuery, { method: "POST" }).then(function (r) {
       if (!r.ok) throw new Error("session " + r.status);
       return r.json();
     }).then(function (data) {

@@ -18,9 +18,9 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from app import i18n
-from app.channels.web import widget
+from app.channels.web import chat_pass, widget
 from app.channels.web.channel import _TOKEN, token_hash
-from app.channels.web.routes import Deps, _channel_tenant
+from app.channels.web.routes import Deps, _channel_tenant, not_live_page
 from app.db.connection import tenant_scope
 from app.demo import behind, store
 from app.panel import english
@@ -53,11 +53,13 @@ def render(
     northwind: bool,
     live: str | None = None,
     trial: bool = False,
+    pase: str = "",
 ) -> str:
     """La página: el sitio de la tienda (`app/demo/store.py`), el widget y el panel en vivo.
     `live`: de dónde lee los pasos (el playground del panel usa el suyo, decisión 056). `trial`:
     una prueba gratis (decisión 075): sin la tienda ficticia, que se confundiría con la del
-    visitante; el chat y los pasos lado a lado."""
+    visitante; el chat y los pasos lado a lado. `pase`: el del panel, para probar antes de
+    salir en vivo (decisión 108)."""
     values = {
         "lang": language,
         "title": TITLES[language].format(name=name),
@@ -66,6 +68,7 @@ def render(
         "accent": accent.lstrip("#"),
         "live": live or f"/demo/{slug}/live",
         "mode": "trial" if trial else "",
+        "pase": pase,
     }
     page = PAGE.read_text(encoding="utf-8")
     for key, value in values.items():
@@ -91,8 +94,12 @@ def _is_trial(deps: Any, tenant_id: uuid.UUID) -> bool:
 
 
 @router.get("/demo/{slug}", response_class=HTMLResponse, include_in_schema=False)
-def behind_page(slug: str, deps: Deps) -> HTMLResponse:
+def behind_page(slug: str, deps: Deps, pase: str = "") -> HTMLResponse:
     found, tenant_id, language, northwind = _company(deps, slug)
+    with deps.connection() as conn:
+        open_ = chat_pass.allowed(conn, tenant_id, pase)
+    if not open_:  # antes de salir en vivo, solo con el pase del panel (decisión 108)
+        return not_live_page(found.name, language, found.accent)
     page = render(
         name=found.name,
         slug=slug,
@@ -100,6 +107,7 @@ def behind_page(slug: str, deps: Deps) -> HTMLResponse:
         language=language,
         northwind=northwind,
         trial=_is_trial(deps, tenant_id),
+        pase=pase,
     )
     return HTMLResponse(page, headers={"Cache-Control": "no-cache"})
 
