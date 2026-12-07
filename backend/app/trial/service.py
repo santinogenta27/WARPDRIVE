@@ -35,7 +35,7 @@ from app.db.connection import tenant_scope
 from app.jobs.queue import Job, enqueue
 from app.llm.embedder import Embedder
 from app.mailer import Email, Mailer
-from app.trial import shop
+from app.trial import shop, texts
 
 JOB_KIND = "trial_build"
 EXPIRE_JOB = "trial_expire"
@@ -130,38 +130,22 @@ TEXTS: dict[str, dict[str, Any]] = {
 
 
 class TrialError(ValueError):
-    """Dato inválido o límite alcanzado: el mensaje se le muestra al visitante."""
+    """Dato inválido o límite alcanzado: el mensaje se le muestra al visitante. `key` y `values`
+    permiten mostrarlo en el idioma de la página (`texts.T["err_" + key]`)."""
 
+    def __init__(self, message: str, key: str = "", values: dict[str, str] | None = None):
+        super().__init__(message)
+        self.key = key
+        self.values = values or {}
 
-ERRORS = {
-    "es": {
-        "site": "La dirección de la tienda no es válida. Escribila como tutienda.com.",
-        "not_found": (
-            "No encontramos el sitio {domain}. Revisá que esté bien escrito, por ejemplo "
-            "tutienda.com."
-        ),
-        "email": "El email no es válido.",
-        "taken": "Ya hay una prueba con ese email o con esa tienda. Si querés seguir, escribinos.",
-        "ip": "Ya se pidieron varias pruebas desde tu conexión hoy. Probá de nuevo mañana.",
-        "code": "El código no es correcto.",
-        "code_expired": "El código venció o se usó demasiadas veces. Pedí una prueba nueva.",
-    },
-    "en": {
-        "site": "The store address isn't valid. Write it like yourstore.com.",
-        "not_found": (
-            "We couldn't find the site {domain}. Check that it's spelled right, like yourstore.com."
-        ),
-        "email": "The email isn't valid.",
-        "taken": "There's already a trial with that email or store. Write to us to continue.",
-        "ip": "Several trials were requested from your connection today. Try again tomorrow.",
-        "code": "The code isn't right.",
-        "code_expired": "The code expired or was tried too many times. Request a new trial.",
-    },
-}
+    def text(self, language: str) -> str:
+        found = texts.T[texts.pick(language)].get(f"err_{self.key}")
+        return found.format(**self.values) if found else str(self)
 
 
 def _error(language: str, key: str, **values: str) -> TrialError:
-    return TrialError(ERRORS["en" if language == "en" else "es"][key].format(**values))
+    lang = "en" if language == "en" else "es"
+    return TrialError(texts.T[lang][f"err_{key}"].format(**values), key, values)
 
 
 @dataclass(frozen=True)
@@ -652,57 +636,33 @@ def _configure(
 
 # Con menos productos que esto, o sin políticas, la prueba lo dice (docs/qa-prueba-agente.md).
 THIN_CATALOG = 15
-POLICY_NAMES = {
-    "en": {"shipping": "shipping", "returns": "returns", "warranty": "warranty",
-           "payments": "payments", "faq": "FAQ", "privacy": "privacy", "terms": "terms",
-           "contact": "contact"},
-    "es": {"shipping": "envíos", "returns": "devoluciones", "warranty": "garantía",
-           "payments": "pagos", "faq": "preguntas frecuentes", "privacy": "privacidad",
-           "terms": "términos", "contact": "contacto"},
-}  # fmt: skip
-COVERAGE = {
-    "en": {
-        "read": "What the assistant read from your site: {products} products{unpriced} and "
-        "{policies}.",
-        "unpriced": " ({n} without a price)",
-        "policies": "these policies: {names}",
-        "no_policies": "no shipping or returns policy",
-        "thin": "That's little information, so the assistant will say what it doesn't know "
-        "instead of making it up. With more products and your policies it answers more.",
-    },
-    "es": {
-        "read": "Lo que el asistente leyó de tu sitio: {products} productos{unpriced} y "
-        "{policies}.",
-        "unpriced": " ({n} sin precio)",
-        "policies": "estas políticas: {names}",
-        "no_policies": "ninguna política de envíos ni devoluciones",
-        "thin": "Es poca información, así que el asistente va a decir lo que no sabe en vez de "
-        "inventarlo. Con más productos y tus políticas responde más.",
-    },
-}
 
 
-def coverage(trial: Trial) -> tuple[str, bool]:
+def coverage(trial: Trial, language: str | None = None) -> tuple[str, bool]:
     """Lo que el agente tiene para responder, dicho con honestidad en la página de la prueba:
-    (texto, si es poca información). Poca: menos de THIN_CATALOG productos, la mitad sin precio
-    o ninguna política de envíos ni devoluciones."""
-    lang = "en" if trial.language == "en" else "es"
-    t = COVERAGE[lang]
+    (texto, si es poca información), en `language` (el de la página) o el de la prueba. Poca:
+    menos de THIN_CATALOG productos, la mitad sin precio o ninguna política de envíos ni
+    devoluciones."""
+    t = texts.T[texts.pick(language or trial.language, "es")]
     products = [p for p in trial.products or [] if p.get("name")]
     unpriced = sum(1 for p in products if not p.get("price"))
     found = list(dict.fromkeys((trial.progress.get("quality") or {}).get("policies") or []))
-    names = [POLICY_NAMES[lang].get(str(p), str(p)) for p in found]
-    text = t["read"].format(
+    names = [t.get(f"policy_{p}", str(p)) for p in found]
+    text = t["coverage_read"].format(
         products=len(products),
-        unpriced=t["unpriced"].format(n=unpriced) if unpriced else "",
-        policies=t["policies"].format(names=", ".join(names)) if names else t["no_policies"],
+        unpriced=t["coverage_unpriced"].format(n=unpriced) if unpriced else "",
+        policies=(
+            t["coverage_policies"].format(names=", ".join(names))
+            if names
+            else t["coverage_no_policies"]
+        ),
     )
     thin = (
         len(products) < THIN_CATALOG
         or unpriced * 2 > len(products)
         or not {"shipping", "returns"} & set(found)
     )
-    return (f"{text} {t['thin']}" if thin else text), thin
+    return (f"{text} {t['coverage_thin']}" if thin else text), thin
 
 
 def case_type_texts(language: str) -> dict[str, str]:

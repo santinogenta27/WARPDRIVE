@@ -484,12 +484,12 @@ def test_la_pantalla_de_armado_en_los_dos_idiomas(conn: psycopg.Connection, box:
     client = TestClient(app)
     token, _ = _trial(conn, box, lang="en")
     page = html.unescape(client.get(f"/probar/{token}").text)
-    assert "This usually takes under a minute" in page
+    assert "This can take a few minutes" in page
     assert "we'll also email you when it's ready" in page
     assert 'role="progressbar"' in page and 'name="viewport"' in page
     token_es, _ = _trial(conn, box, site="https://otra.example", email="b@otra.example")
     page_es = client.get(f"/probar/{token_es}").text
-    assert "Suele tardar menos de un minuto" in page_es and 'lang="es"' in page_es
+    assert "Puede tardar unos minutos" in page_es and 'lang="es"' in page_es
 
 
 def test_el_nombre_de_la_tienda_entra_en_el_widget() -> None:

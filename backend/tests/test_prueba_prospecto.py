@@ -321,7 +321,10 @@ def test_codigo_invalido_vencido_o_borrado_da_una_pagina_amable(
         "update trials set prospect_expires_at = now() - interval '1 minute' where id = %s",
         (trial.id,),
     )
+    # En inglés por defecto (decisión 112); en castellano si se elige con el selector.
     expired = visitor.get(f"/try/p/{code}")
+    assert expired.status_code == 404 and "no longer available" in expired.text
+    expired = visitor.get(f"/try/p/{code}", params={"lang": "es"})
     assert expired.status_code == 404 and "ya no está disponible" in expired.text
     assert _jobs(conn, f"prospect-opened-{trial.id}") == []  # un link vencido no avisa
 
