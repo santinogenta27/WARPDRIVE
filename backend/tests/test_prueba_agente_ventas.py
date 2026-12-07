@@ -349,8 +349,8 @@ def test_con_poca_informacion_la_prueba_lo_dice(store_products: list[dict[str, A
     text, thin = service.coverage(full)  # type: ignore[arg-type]
     assert not thin
     assert (
-        text == "Lo que el asistente leyó de tu sitio: 40 productos y estas políticas: envíos, "
-        "devoluciones."
+        text == "Lo que el asistente leyó de tu sitio: 40 productos y estas políticas: Envíos, "
+        "Devoluciones."
     )
     few = SimpleNamespace(language="en", products=many[:5] + [{"name": "X"}], progress={})
     text, thin = service.coverage(few)  # type: ignore[arg-type]

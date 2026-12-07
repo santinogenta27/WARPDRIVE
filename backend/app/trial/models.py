@@ -23,33 +23,16 @@ from app.agent.loop import Agent, AgentResult
 from app.db.connection import tenant_scope
 from app.llm.client import LLMClient, PostgresUsageRecorder
 from app.policy.guardian import Guardian
-from app.trial import keys, service
+from app.trial import keys, service, texts
 from app.trial import language as visitor
 
-BUSY = {
-    "en": (
-        "Our demo is very busy right now. Please try again in a few minutes; your message is saved."
-    ),
-    "es": (
-        "Nuestra demo tiene mucha demanda en este momento. Probá de nuevo en unos minutos; tu "
-        "mensaje quedó guardado."
-    ),
-}
+# El aviso de "demo ocupada", del diccionario de la prueba (decisión 112).
+BUSY = {language: texts.T[language]["busy"] for language in texts.LANGUAGES}
 
 
 # Mientras el catálogo se sigue leyendo (decisión 109), el agente no puede negar un producto: lo
 # que no encontró puede no estar cargado todavía. Se controla en código, no solo en el prompt.
-LOOKING = {
-    "en": (
-        "I'm still loading {name}'s catalog, so I may not have that product yet. I'm still "
-        "looking for it: could you tell me a bit more, like the brand, model or size?"
-    ),
-    "es": (
-        "Todavía estoy cargando el catálogo de {name}, así que puede que ese producto no me "
-        "aparezca aún. Lo sigo buscando: ¿me das más detalles, como la marca, el modelo o el "
-        "tamaño?"
-    ),
-}
+LOOKING = {language: texts.T[language]["looking"] for language in texts.LANGUAGES}
 DENIAL = re.compile(
     r"\bno (?:lo |la |los |las )?(?:tenemos|vendemos|manejamos|trabajamos|ofrecemos|"
     r"contamos con)\b"
