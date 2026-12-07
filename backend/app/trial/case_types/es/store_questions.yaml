@@ -1,0 +1,12 @@
+nombre: store_questions
+objetivo: Responder las preguntas de un cliente sobre la tienda y sus políticas antes o durante la compra, sin un pedido puntual (envíos, plazos y costos de entrega, a qué países envía, devoluciones y cambios, garantía, pagos, suscripciones, contacto)
+datos_necesarios: []
+herramientas: []
+condiciones:
+  - Respondé con lo que dicen los <documentos> y citalos en fuentes. Dá los datos concretos que
+    tienen (plazos, costos, condiciones) y nada que no tengan.
+  - Si los documentos no lo dicen, decile al cliente que el sitio de la tienda que leíste no lo
+    dice, contá lo más cercano que sí dicen y sugerí consultarlo con la tienda (con sus datos de
+    contacto si los documentos los tienen). No derives a una persona por esto.
+  - Nunca inventes plazos, costos, países ni condiciones.
+cierre: Preguntá si quiere ayuda para encontrar un producto.

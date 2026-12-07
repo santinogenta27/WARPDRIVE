@@ -492,6 +492,43 @@ def _keep(raw: list[Product], limit: int, found: Catalog) -> list[Product]:
     return kept
 
 
+def _shopify_skus(
+    item: dict[str, Any], variants: list[dict[str, Any]]
+) -> tuple[tuple[str, str, float, bool | None, str], ...]:
+    """Cada variante con su color, su talle, su precio, su stock y su id. Shopify da hasta tres
+    opciones con nombre ("Color", "Size"): la que se elige como un color (color, sabor, estilo)
+    va como color y el resto, juntas, como talle ("Whole Bean / 2 bags" → talle "Whole Bean / 2
+    bags" si ninguna es un color)."""
+    names = [
+        str(o.get("name") or "") if isinstance(o, dict) else str(o)
+        for o in item.get("options") or []
+    ]
+    color_at = next((n for n, name in enumerate(names) if catalog._COLOR_OPTION.search(name)), None)
+    found: list[tuple[str, str, float, bool | None, str]] = []
+    for variant in variants:
+        price = catalog.parse_price(variant.get("price"))
+        if price is None or price <= 0:
+            continue
+        options = {
+            n: catalog.clean_text(variant.get(f"option{n + 1}"), 40)
+            for n in range(3)
+            if catalog.real_option(str(variant.get(f"option{n + 1}") or ""))
+        }
+        if not options:
+            continue
+        color = options.pop(color_at, "") if color_at is not None else ""
+        values = list(options.values())
+        available = variant.get("available")
+        found.append((
+            color,
+            " / ".join(values),
+            round(price, 2),
+            bool(available) if available is not None else None,
+            str(variant.get("id") or ""),
+        ))  # fmt: skip
+    return tuple(found)[: catalog.MAX_SKUS]
+
+
 def _shopify_product(item: Any, origin: str, found: Catalog) -> Product | None:
     if not isinstance(item, dict):
         return None
@@ -528,8 +565,9 @@ def _shopify_product(item: Any, origin: str, found: Catalog) -> Product | None:
     labels = [
         catalog.clean_text(v.get("title"), 40)
         for v in variants
-        if v.get("title") and v.get("title") != "Default Title"
+        if v.get("title") and catalog.real_option(str(v.get("title")))
     ]
+    skus = _shopify_skus(item, variants)
     availability = [bool(v["available"]) for v in variants if "available" in v]
     # La variante real para el carrito de la tienda (decisión 103): la de cada opción y, sin una
     # elegida, la primera disponible.
@@ -557,6 +595,7 @@ def _shopify_product(item: Any, origin: str, found: Catalog) -> Product | None:
             for label in tuple(dict.fromkeys(labels))[: catalog.MAX_VARIANTS]
             if label in ids
         ),
+        skus=skus,
         **base,
     )
     if product is None:
@@ -615,7 +654,7 @@ def _woocommerce(
                 for attribute in attributes
                 if isinstance(attribute, dict)
                 for term in attribute.get("terms") or []
-                if isinstance(term, dict)
+                if isinstance(term, dict) and catalog.real_option(str(term.get("name") or ""))
             ]
             raw.append(
                 Product(
