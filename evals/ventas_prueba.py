@@ -593,7 +593,7 @@ def run(label: str, agent_model: str, only: list[str] | None, use_judge: bool) -
         os.environ[k] = ""
     os.environ["GEMINI_AGENT_MODEL"] = agent_model
     os.environ["GEMINI_CLASSIFIER_MODEL"] = CLASSIFIER
-    os.environ.setdefault("GEMINI_MIN_INTERVAL", "1")
+    os.environ.setdefault("GEMINI_MIN_INTERVAL", "3")  # el plan gratis: ~15 por minuto
     from app.db.connection import connect
     from app.llm.errors import QuotaExhausted
 
@@ -667,9 +667,9 @@ def run(label: str, agent_model: str, only: list[str] | None, use_judge: bool) -
 CRITERIA = ("intencion", "memoria", "recomendacion", "seguimiento", "cierre", "honestidad")
 
 
-def summarize(label: str) -> dict[str, Any]:
+def summarize(label: str, ids: set[str] | None = None) -> dict[str, Any]:
     data = json.loads(results_path(label).read_text("utf-8"))
-    cases = {k: v for k, v in data.items() if not k.startswith("_")}
+    cases = {k: v for k, v in data.items() if not k.startswith("_") and (ids is None or k in ids)}
     turns = [t for v in cases.values() for t in v["turnos"]]
     n = max(len(cases), 1)
     buys = [v for v in cases.values() if v["codigo"]["link_compra"] is not None]
@@ -705,8 +705,15 @@ def summarize(label: str) -> dict[str, Any]:
     return out
 
 
+def case_ids(label: str) -> set[str]:
+    data = json.loads(results_path(label).read_text("utf-8"))
+    return {k for k in data if not k.startswith("_")}
+
+
 def summary_table(labels: list[str]) -> str:
-    sums = {label: summarize(label) for label in labels}
+    """Con varias corridas, solo los casos que están en todas: se compara lo mismo."""
+    ids = set.intersection(*(case_ids(label) for label in labels)) if len(labels) > 1 else None
+    sums = {label: summarize(label, ids) for label in labels}
     keys = [k for k in next(iter(sums.values())) if k != "por_categoria_deriva"]
     lines = ["| métrica | " + " | ".join(labels) + " |", "|---|" + "---|" * len(labels)]
     for k in keys:
@@ -726,7 +733,7 @@ def rejudge(label: str) -> int:
     for k in ("ANTHROPIC_API_KEY", "VOYAGE_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY",
               "OPENAI_API_KEY", "LLM_PROVIDER"):  # fmt: skip
         os.environ[k] = ""
-    os.environ.setdefault("GEMINI_MIN_INTERVAL", "1")
+    os.environ.setdefault("GEMINI_MIN_INTERVAL", "3")  # el plan gratis: ~15 por minuto
     install_cache(f"juez+{JUDGE}")
     path = results_path(label)
     done = json.loads(path.read_text("utf-8"))
