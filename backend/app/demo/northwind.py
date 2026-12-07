@@ -205,15 +205,17 @@ def configure_tools(
     instructions: dict[str, str],
     limits: dict[str, dict[str, Any]],
     active: dict[str, bool],
+    spec: dict[str, Any] | None = None,
 ) -> None:
     """Conecta la API simulada (`base_url`), genera las herramientas que piden los tipos de caso
     desde su OpenAPI, las aprueba con sus límites y activa los tipos de caso. Idempotente. La usa
-    también la prueba gratis, sobre la misma API con otros datos (decisión 075)."""
+    también la prueba gratis, sobre la misma API con otros datos (decisión 075), con su propia
+    copia del OpenAPI (`spec`: la búsqueda de la prueba suma tope de precio y orden)."""
     from app.companies import connection as system
     from app.companies import review
     from app.onboarding.toolgen import _snake, build_manifests, operations, store_tools
 
-    spec = openapi()
+    spec = spec or openapi()
     system.connect_demo(conn, tenant_id, spec, base_url=base_url)
     by_tool = {_snake(op.operation_id): op.operation_id for op in operations(spec)}
     picked = {

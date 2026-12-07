@@ -884,6 +884,9 @@ def _ready_page(view: service.View, token: str, notice: str) -> HTMLResponse:
         for p in trial.products[:24]
     )
     generic = f'<p class="small muted">{esc(t["generic"])}</p>' if mode == "sample" else ""
+    if mode == "store" and trial.products:
+        read, _ = service.coverage(trial)  # lo que leyó, sin prometer de más
+        generic = f'<p class="small muted" id="coverage">{esc(read)}</p>'
     left = max(service.MAX_MESSAGES - trial.messages, 0)
     tries = "".join(
         f'<li><button type="button" data-copy="{esc(s)}">{esc(s)}</button></li>'

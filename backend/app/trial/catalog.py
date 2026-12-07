@@ -22,6 +22,7 @@ from urllib.parse import urljoin, urlsplit
 MAX_NAME = 120
 MAX_DESCRIPTION = 240
 MAX_VARIANTS = 12
+MAX_SKUS = 240  # variantes reales por producto (color × talle): Allbirds llega a ~200
 SHORT_WORDS = 3
 SHORT_CHARS = 24
 
@@ -35,6 +36,29 @@ TEST_PRODUCT = re.compile(
     r"producto de prueba|placeholder)\b",
     re.IGNORECASE,
 )
+# Lo que el checkout agrega solo y no se vende como producto: la protección del envío o de las
+# devoluciones (Allbirds publica "Free Returns Coverage" en /products.json).
+NOT_FOR_SALE = re.compile(
+    r"\b(returns?\s+coverage|shipping\s+protection|package\s+protection|route\s+(package\s+)?"
+    r"protection|order\s+protection|shipping\s+insurance|seguro\s+de\s+env[ií]o)\b|"
+    r"^(protecci[oó]n\s+(de|del)\s+(env[ií]o|paquete))",
+    re.IGNORECASE,
+)
+# Una opción que no es una opción: WooCommerce publica "<Any>" en los atributos.
+_PLACEHOLDER_OPTION = re.compile(r"^\s*(<\s*any\s*>|any|default title|-+)\s*$", re.IGNORECASE)
+# Qué opción de Shopify es el color (u otra que se elige como un color: sabor, estilo) y cuál el
+# talle (o cantidad, peso, tamaño).
+_COLOR_OPTION = re.compile(
+    r"colou?r|flavou?r|sabor|style|estilo|pattern|dise[nñ]o|design|scent|aroma|material|"
+    r"artist|artista|finish|acabado|modelo|model",
+    re.IGNORECASE,
+)
+
+
+def real_option(label: str) -> bool:
+    return bool(label.strip()) and not _PLACEHOLDER_OPTION.match(label)
+
+
 # "… - Size 8", ", Talle 40", " / M", "(Size 8.5)": el talle pegado al nombre.
 _SIZE_SUFFIX = re.compile(
     r"\s*(?:[-–—/,|]\s*|\(\s*)(?:size|talle|talla|taille|größe|tam(?:año)?\.?)\s*[:#]?\s*"
@@ -64,6 +88,10 @@ class Product:
     # primera disponible; `variant_ids`, por cada opción de `variants`.
     variant_id: str = ""
     variant_ids: tuple[tuple[str, str], ...] = ()
+    # Cada variante real, como la publica la tienda: (color, talle, precio, stock, id). Vacíos
+    # si la variante no tiene color o talle; stock None si la fuente no lo dice; id solo en
+    # Shopify. Así se busca, se cotiza y se arma el carrito por color Y talle.
+    skus: tuple[tuple[str, str, float, bool | None, str], ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         found = {
@@ -84,6 +112,11 @@ class Product:
         if self.variant_id:
             found["variant_id"] = self.variant_id
             found["variant_ids"] = dict(self.variant_ids)
+        if self.skus:
+            found["skus"] = [
+                {"color": c, "size": s, "price": p, "available": a, "id": i}
+                for c, s, p, a, i in self.skus
+            ]
         return found
 
 
@@ -196,6 +229,8 @@ def discard_reason(product: Product) -> str | None:
         return "no_price"
     if GIFT_CARD.search(product.name) or GIFT_CARD.search(product.category):
         return "gift_card"
+    if NOT_FOR_SALE.search(product.name) or "package_protection" in product.category.lower():
+        return "not_for_sale"
     if TEST_PRODUCT.search(product.name):
         return "test"
     return None
@@ -270,7 +305,11 @@ def _merge(members: list[Product]) -> Product:
     stocked = [p for p in members if p.available is not False] or members
     lead = min(stocked, key=lambda p: p.price)
     colors = [variant_name(p.name) for p in members if variant_name(p.name)]
-    variants = list(dict.fromkeys([*colors, *(v for p in members for v in p.variants)]))
+    variants = list(
+        dict.fromkeys(
+            v for v in [*colors, *(v for p in members for v in p.variants)] if real_option(v)
+        )
+    )
     prices = [p.price for p in members] + [p.price_max for p in members if p.price_max]
     availability = [p.available for p in members if p.available is not None]
     # Las variantes reales de Shopify de cada miembro: el color lleva a la de su producto.
@@ -281,6 +320,13 @@ def _merge(members: list[Product]) -> Product:
         for label, variant_id in p.variant_ids:
             ids.setdefault(label, variant_id)
     kept = variants[:MAX_VARIANTS]
+    # Las variantes reales de cada miembro, con el color del miembro si la variante no lo tiene
+    # ("Tree Runner - Jet Black" con talles 8 a 13: cada talle es de ese color).
+    skus = [
+        (sku[0] or variant_name(p.name), *sku[1:])
+        for p in [lead, *(m for m in members if m is not lead)]
+        for sku in p.skus
+    ]
     return replace(
         lead,
         name=base_name(lead.name) if colors else lead.name,
@@ -288,6 +334,7 @@ def _merge(members: list[Product]) -> Product:
         price_max=max(prices) if max(prices) > lead.price else None,
         available=any(availability) if availability else None,
         variant_ids=tuple((label, ids[label]) for label in kept if label in ids),
+        skus=tuple(dict.fromkeys(skus))[:MAX_SKUS],
     )
 
 
@@ -549,6 +596,14 @@ def _from_node(node: dict[str, Any], page: str) -> Product | None:
         high = max(prices) if prices else None
         availability = [o[3] for o, _ in priced if o[3] is not None]
         labels = list(dict.fromkeys(_variant_label(v, clean_text(name)) for _, v in priced))
+        skus = []
+        for o, v in priced:
+            color = clean_text(_text(v.get("color")), 40)
+            size = clean_text(_text(v.get("size")), 40)
+            if not color and not size:
+                size = _variant_label(v, clean_text(name))
+            if (real_option(color) or real_option(size)) and o[0] is not None:
+                skus.append((color, size, round(o[0], 2), o[3], ""))
         return make(
             name,
             low,
@@ -560,9 +615,10 @@ def _from_node(node: dict[str, Any], page: str) -> Product | None:
             description=short_description(node.get("description")),
             compare_at=before,
             available=any(availability) if availability else None,
-            variants=tuple(label for label in labels if label)[:MAX_VARIANTS],
+            variants=tuple(label for label in labels if real_option(label))[:MAX_VARIANTS],
             price_max=high if high and low and high > low else None,
             source="structured_data",
+            skus=tuple(dict.fromkeys(skus))[:MAX_SKUS],
         )
     price, high, currency, available, before = _offer(node)
     return make(

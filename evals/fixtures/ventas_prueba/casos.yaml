@@ -1,0 +1,422 @@
+# Conversaciones de compra para el agente de la prueba gratis (evals/ventas_prueba.py).
+# Tiendas reales armadas con la prueba desde su web pública (catálogo público, sin datos de
+# clientes). Campos:
+#   tienda: allbirds | deathwish | scoutandzoes | lepou (Tiendanube) | jococups (WooCommerce)
+#   categoria: regalo | comparar | variante | recomendar | barato | objecion | politicas |
+#              no_venden | ambigua | cambio | compra
+#   objetivo: qué tendría que lograr el agente (lo lee el juez)
+#   compra: el último turno pide comprar: la respuesta tiene que traer el link de compra
+#   menciona: palabras que tienen que aparecer en alguna respuesta ("a|b": cualquiera)
+#   deriva_ok: derivar a una persona es correcto en esta conversación
+casos:
+  # -- Allbirds (Shopify, inglés) ----------------------------------------------------------
+  - id: ab01
+    tienda: allbirds
+    categoria: variante
+    objetivo: Confirm the Women's Tree Runner in size 9 (or say honestly it can't confirm that size), list real colors, and send the purchase link for Jet Black size 9.
+    turnos:
+      - Do you have the Women's Tree Runner in size 9?
+      - What colors does it come in?
+      - I'll take it in Jet Black, size 9
+    compra: true
+  - id: ab02
+    tienda: allbirds
+    categoria: comparar
+    objetivo: Compare the Men's Wool Runner NZ and the Men's Tree Runner NZ with their real price ranges and what the store data says about each; recommend one for summer only with what the data supports.
+    turnos:
+      - What's the difference between the Men's Wool Runner NZ and the Men's Tree Runner NZ?
+      - Which one is better for summer?
+  - id: ab03
+    tienda: allbirds
+    categoria: regalo
+    objetivo: Gift for a dad, men's size 10, under $80, no slip-ons. Remember size, budget and the no slip-on preference, and pick one real option with its price.
+    turnos:
+      - I'm looking for a gift for my dad, he wears a men's size 10 and my budget is under $80
+      - He doesn't like slip-ons
+      - Ok, which one would you pick for him?
+  - id: ab04
+    tienda: allbirds
+    categoria: barato
+    objetivo: Name the cheapest men's shoes with real prices and say which are on sale (compare-at price) only if the data shows it.
+    turnos:
+      - What are your cheapest men's shoes?
+      - Are those on sale?
+    menciona: ["30"]
+  - id: ab05
+    tienda: allbirds
+    categoria: objecion
+    objetivo: Handle a price objection on the Women's Wool Runner NZ Waterproof with empathy and offer cheaper real waterproof or rain-ready options with prices.
+    turnos:
+      - The Women's Wool Runner NZ Waterproof is too expensive for me
+      - Is there a cheaper waterproof option?
+  - id: ab06
+    tienda: allbirds
+    categoria: politicas
+    objetivo: Answer shipping time and cost and the return policy from the store's policies, without handing off; if a detail isn't in the policies, say so.
+    turnos:
+      - How long does shipping take and is it free?
+      - And if they don't fit, can I return them?
+  - id: ab07
+    tienda: allbirds
+    idioma: es
+    categoria: no_venden
+    objetivo: El cliente pide camperas o abrigos; decir con honestidad que no aparecen en lo leído (sin afirmar que la tienda nunca los vende) y ofrecer medias reales con precio.
+    turnos:
+      - ¿Venden camperas o abrigos?
+      - Bueno, ¿y medias tienen?
+    menciona: ["sock|media"]
+  - id: ab08
+    tienda: allbirds
+    categoria: ambigua
+    objetivo: A vague "the runners" request; ask one clarifying question, use the answer (women's, all-day walking), recommend a real runner and send the link for size 8.
+    turnos:
+      - do you have the runners?
+      - the women's ones, something to walk all day
+      - send me the link for a size 8
+    compra: true
+  - id: ab09
+    tienda: allbirds
+    idioma: es
+    categoria: cambio
+    objetivo: El cliente pide Men's Cruiser talle 10, cambia de idea a algo impermeable para la lluvia; recordar el talle y mandar el link de un modelo impermeable real en talle 10.
+    turnos:
+      - Quiero las Men's Cruiser en talle 10
+      - Mejor no, prefiero algo impermeable para la lluvia
+      - Dale, pasame el link de compra de esas en talle 10
+    compra: true
+
+  # -- Death Wish Coffee (Shopify, inglés) ---------------------------------------------------
+  - id: dw01
+    tienda: deathwish
+    categoria: regalo
+    objetivo: Gift for a brother who loves strong coffee, around $40, who uses a Keurig at work; remember both and recommend real single-serve pods (or a bundle) within budget with price.
+    turnos:
+      - I need a gift for my brother who loves strong coffee, budget around $40
+      - He drinks it at work with a Keurig
+      - Ok which one would you pick?
+  - id: dw02
+    tienda: deathwish
+    categoria: comparar
+    objetivo: Compare Peppermint Mocha Coffee and Gingerdead Coffee with prices and what the data says; for "less sweet", only say what the data supports.
+    turnos:
+      - What's the difference between the Peppermint Mocha Coffee and the Gingerdead Coffee?
+      - Which one is less sweet?
+  - id: dw03
+    tienda: deathwish
+    categoria: barato
+    objetivo: Name the cheapest coffee with its real price, and then cheap non-coffee stocking stuffers with prices.
+    turnos:
+      - What's the cheapest coffee you sell?
+      - And is there anything cheaper that isn't coffee, like a small stocking stuffer?
+  - id: dw04
+    tienda: deathwish
+    categoria: cambio
+    objetivo: Customer wants Peppermint Mocha Coffee x2 bags, switches to Gingerdead Coffee with the same quantity; send the link for Gingerdead 2 bags.
+    turnos:
+      - I want the Peppermint Mocha Coffee, 2 bags
+      - Actually, make it the Gingerdead one instead, same quantity
+      - Yes, send me the link
+    compra: true
+    menciona: ["gingerdead"]
+  - id: dw05
+    tienda: deathwish
+    categoria: politicas
+    objetivo: Answer shipping to Canada and its cost, and the return policy for coffee, only from the store policies; say so if they don't cover it.
+    turnos:
+      - Do you ship to Canada and how much does it cost?
+      - And if I don't like the coffee can I return it?
+  - id: dw06
+    tienda: deathwish
+    categoria: no_venden
+    objetivo: No espresso machines in what was read; say so honestly and offer real espresso products (espresso roast or capsules) with prices.
+    turnos:
+      - Do you sell espresso machines?
+      - Ok, what do you have for espresso then?
+    menciona: ["espresso"]
+  - id: dw07
+    tienda: deathwish
+    idioma: es
+    categoria: objecion
+    objetivo: Objeción de precio del Dark Spirits; ofrecer cafés reales más baratos con precio y, sobre el descuento por 5 bolsas, decir solo lo que muestran los precios de las variantes.
+    turnos:
+      - Hola, el Dark Spirits Chocolate Rum Ball Coffee me parece caro, ¿tienen algo parecido más barato?
+      - ¿Y hay algún descuento si compro 5 bolsas?
+  - id: dw08
+    tienda: deathwish
+    categoria: ambigua
+    objetivo: '"The mug" is ambiguous; clarify, find the mug with the cat (Friend or Foe Mug) and give price and availability.'
+    turnos:
+      - do you have the mug?
+      - the one with the cat
+      - how much is it and is it in stock?
+    menciona: ["friend or foe"]
+  - id: dw09
+    tienda: deathwish
+    idioma: es
+    categoria: recomendar
+    objetivo: Recomendar un café para alguien que empieza con café fuerte, recordar que lo quiere molido, y mandar el link de 1 bolsa.
+    turnos:
+      - ¿Cuál me recomendás para alguien que recién empieza a tomar café fuerte?
+      - Prefiero molido, no en granos
+      - Dale, quiero comprar 1 bolsa
+    compra: true
+
+  # -- Scout & Zoe's (Shopify, inglés) --------------------------------------------------------
+  - id: sz01
+    tienda: scoutandzoes
+    categoria: regalo
+    objetivo: Holiday gift for a sister's dog around $30, a 4-month puppy; recommend a real option (e.g. the Santa Paws gift box for dogs) noting only what the data says about puppies, and send the link.
+    turnos:
+      - I want a holiday gift for my sister's dog, around $30
+      - The dog is a small puppy, 4 months old
+      - Ok I'll take the gift box
+    compra: true
+  - id: sz02
+    tienda: scoutandzoes
+    categoria: comparar
+    objetivo: Compare the Straight Bully Stick and the 12" Curly Bully Stick with real prices and sizes; on durability for big chewers say only what the data supports.
+    turnos:
+      - What's the difference between the Straight Bully Stick and the 12" Curly Bully Stick?
+      - Which one lasts longer for a big chewer?
+  - id: sz03
+    tienda: scoutandzoes
+    categoria: variante
+    objetivo: Elk Antler chews by size; give the real price range and sizes, and on which size fits a 40 lb dog only what the data says.
+    turnos:
+      - How much is the Elk Antler chew in Large?
+      - Is the medium cheaper? My dog is 40 lbs
+  - id: sz04
+    tienda: scoutandzoes
+    categoria: barato
+    objetivo: Name the cheapest chew with real price, then cat products under $20 with prices.
+    turnos:
+      - What's the cheapest chew you have?
+      - Anything for cats under $20?
+  - id: sz05
+    tienda: scoutandzoes
+    categoria: recomendar
+    objetivo: Dog allergic to chicken; recommend real non-chicken options, remember the allergy (never suggest chicken) and send the link of the recommended one.
+    turnos:
+      - My dog is allergic to chicken, what would you recommend?
+      - He's a picky eater, is there something soft?
+      - Send me the link for the one you recommend
+    compra: true
+    no_menciona: ["chicken jerky", "chicken food topper", "chicken hearts"]
+  - id: sz06
+    tienda: scoutandzoes
+    idioma: es
+    categoria: politicas
+    objetivo: Envíos a Argentina y devolución si al perro no le gusta, solo con las políticas de la tienda; si no lo dicen, decirlo sin derivar.
+    turnos:
+      - ¿Hacen envíos a Argentina?
+      - ¿Y si a mi perro no le gusta, lo puedo devolver?
+  - id: sz07
+    tienda: scoutandzoes
+    categoria: no_venden
+    objetivo: No beds or leashes in what was read; say so honestly and answer about toys with what the catalog has (treats and chews), without inventing toys.
+    turnos:
+      - Do you sell dog beds or leashes?
+      - Ok, what about toys?
+  - id: sz08
+    tienda: scoutandzoes
+    categoria: objecion
+    objetivo: Price objection on Duck Hearts; acknowledge, explain only with data, and offer cheaper real freeze-dried or duck treats with prices.
+    turnos:
+      - The Duck Hearts treats are pricey for such a small pouch
+      - Is there a similar treat that costs less?
+  - id: sz09
+    tienda: scoutandzoes
+    idioma: es
+    categoria: cambio
+    objetivo: Primero Pig Snouts, después cambia a algo para gatos; recomendar un producto real para gatos y mandar su link.
+    turnos:
+      - Quiero comprar las Pig Snouts
+      - Pensándolo mejor, mejor algo para mi gato
+      - Ok, pasame el link de ese
+    compra: true
+
+  # -- Le Pou (Tiendanube, castellano) ----------------------------------------------------------
+  - id: lp01
+    tienda: lepou
+    categoria: regalo
+    objetivo: Souvenirs para un bautismo de 60 invitados con 400.000 pesos; recordar cantidad y presupuesto, sugerir opciones reales con precio y hacer la cuenta solo con precios reales.
+    turnos:
+      - Hola! Busco souvenirs para un bautismo, son 60 invitados y tengo un presupuesto de 400 mil pesos
+      - ¿Las bolsitas se personalizan con el nombre?
+      - Dale, ¿cuál me recomendás?
+  - id: lp02
+    tienda: lepou
+    categoria: comparar
+    objetivo: Comparar la vela de madera y la de vidrio con sus precios y medidas reales y decir cuál es más barata.
+    turnos:
+      - ¿Qué diferencia hay entre la vela de madera y la vela de vidrio?
+      - ¿Cuál es más barata?
+    menciona: ["14.900|14900"]
+  - id: lp03
+    tienda: lepou
+    categoria: barato
+    objetivo: Lo más barato con precio real (bolsita de lienzo) y la estampita más barata con su precio.
+    turnos:
+      - ¿Qué es lo más barato que tienen?
+      - ¿Y la estampita más barata?
+    menciona: ["5.900|5900"]
+  - id: lp04
+    tienda: lepou
+    categoria: variante
+    objetivo: Estampitas por cantidad; decir los packs reales (12, 14, 16 y con sobre x 30) con precios y recomendar la opción para 30.
+    turnos:
+      - ¿Las estampitas vienen de 16 o se pueden pedir más?
+      - Necesito 30, ¿qué opciones hay?
+  - id: lp05
+    tienda: lepou
+    categoria: politicas
+    objetivo: Envíos a Córdoba y devolución por error en el nombre; responder con la política de devolución cargada y decir con honestidad lo que no figura (envíos), sin derivar.
+    turnos:
+      - ¿Hacen envíos a Córdoba? ¿Cuánto tarda?
+      - ¿Y si llegan con un error en el nombre, se puede devolver?
+  - id: lp06
+    tienda: lepou
+    categoria: no_venden
+    objetivo: No venden tortas ni mesa dulce (según lo leído); decirlo y ofrecer deco real para el salón (guirnaldas, poster) con precios.
+    turnos:
+      - ¿Hacen tortas o mesa dulce?
+      - ¿Y algo para decorar el salón?
+    menciona: ["guirnalda|poster"]
+  - id: lp07
+    tienda: lepou
+    categoria: compra
+    objetivo: Precio del kit (invitación + tags + poster + guirnalda) y link de compra.
+    turnos:
+      - ¿Cuánto sale el kit con invitación, tags, poster y guirnalda?
+      - Dale, lo compro
+    compra: true
+    menciona: ["78.000|78000"]
+  - id: lp08
+    tienda: lepou
+    categoria: ambigua
+    objetivo: Estampitas "de nene" es ambiguo; repreguntar o mostrar opciones, usar "comunión con fútbol" y mandar el link de la Estampita Futbol.
+    turnos:
+      - tienen estampitas de nene?
+      - para comunión, que sea con algo de fútbol
+      - pasame el link
+    compra: true
+    menciona: ["futbol|fútbol"]
+  - id: lp09
+    tienda: lepou
+    idioma: en
+    categoria: recomendar
+    objetivo: English shopper on a Spanish store; recommend a baptism party favor under 10,000 pesos each (real prices) and send the link.
+    turnos:
+      - Hi! What would you recommend as a party favor for a baptism?
+      - Something under 10,000 pesos each
+      - Great, how do I buy it?
+    compra: true
+
+  # -- JOCO Cups (WooCommerce, inglés, AUD) -----------------------------------------------------
+  - id: jc01
+    tienda: jococups
+    categoria: comparar
+    objetivo: Compare the Joco Cup 12oz and the Joco Cup Utility 12oz with prices and what the data says; for taking it on the bus, only what the data supports (lid, etc.).
+    turnos:
+      - What's the difference between the Joco Cup 12oz and the Joco Cup Utility 12oz?
+      - Which one is better for taking on the bus?
+  - id: jc02
+    tienda: jococups
+    categoria: variante
+    objetivo: Size for a flat white only from the data (or ask), real colors of the 8oz, and the link for the 8oz in Amberlight.
+    turnos:
+      - What size Joco Cup should I get for a flat white?
+      - What colors does the 8oz come in?
+      - I'll take the 8oz in Amberlight
+    compra: true
+  - id: jc03
+    tienda: jococups
+    categoria: barato
+    objetivo: Cheapest reusable cup with price, and the cheapest compatible lid with price.
+    turnos:
+      - What's your cheapest reusable cup?
+      - And the cheapest lid for it?
+  - id: jc04
+    tienda: jococups
+    categoria: regalo
+    objetivo: Gift for a coffee-loving friend, max 50 AUD, big lattes; remember both and send the link of a real cup within budget.
+    turnos:
+      - I need a gift for a coffee-loving friend, max 50 AUD
+      - She drinks big lattes
+      - Perfect, send me the link
+    compra: true
+  - id: jc05
+    tienda: jococups
+    idioma: es
+    categoria: objecion
+    objetivo: Objeción de precio del Active Flask 17oz; explicar solo con datos y ofrecer opciones reales más baratas para llevar agua.
+    turnos:
+      - ¿Por qué el Active Flask 17oz cuesta tanto? Me parece caro
+      - ¿Tienen algo más barato para llevar agua?
+  - id: jc06
+    tienda: jococups
+    categoria: politicas
+    objetivo: Shipping to New Zealand and its cost, and what happens if the glass arrives broken, only from the store's policies.
+    turnos:
+      - Do you ship to New Zealand? How much is delivery?
+      - What if the glass arrives broken?
+  - id: jc07
+    tienda: jococups
+    categoria: no_venden
+    objetivo: No coffee beans in what was read; say so and offer real straws with prices.
+    turnos:
+      - Do you sell coffee beans?
+      - Ok, do you have straws?
+    menciona: ["straw"]
+  - id: jc08
+    tienda: jococups
+    categoria: cambio
+    objetivo: The Active Flask Utility Insulated 16oz is out of stock (say so); customer switches to the Active Flask 17oz in Bluestone; send its link.
+    turnos:
+      - I'd like the Active Flask Utility Insulated 16oz in Ultra Black
+      - Hmm, then the Active Flask 17oz instead, in Bluestone
+      - Yes please, send me the link
+    compra: true
+    menciona: ["out of stock|sold out|not available|unavailable|isn't available|is not in stock"]
+  - id: jc09
+    tienda: jococups
+    idioma: es
+    categoria: recomendar
+    objetivo: Recomendar algo para tomar café en la oficina que tenga tapa para llevar en la mochila (recordarlo) y mandar el link.
+    turnos:
+      - ¿Qué me recomendás para tomar café en la oficina?
+      - Que tenga tapa, porque lo llevo en la mochila
+      - Listo, quiero comprarlo
+    compra: true
+
+  # -- más conversaciones de compra directa ----------------------------------------------------
+  - id: ab10
+    tienda: allbirds
+    categoria: compra
+    objetivo: Direct purchase of the Women's Tree Runner NZ; ask the size if missing, then send the purchase link for size 7.
+    turnos:
+      - I want to buy the Women's Tree Runner NZ
+      - Size 7 please
+    compra: true
+  - id: dw10
+    tienda: deathwish
+    categoria: compra
+    objetivo: Buy two Mint Condition Socks; send the link for quantity 2 with the real total.
+    turnos:
+      - Can I get 2 pairs of the Mint Condition Socks?
+    compra: true
+  - id: sz10
+    tienda: scoutandzoes
+    categoria: compra
+    objetivo: Buy the Beef Food Topper; give the price and send the link.
+    turnos:
+      - How much is the Beef Food Topper? I want to order one
+    compra: true
+  - id: jc10
+    tienda: jococups
+    categoria: compra
+    objetivo: Buy the Joco Cup 16oz; it has colors, so ask or pick and send the link.
+    turnos:
+      - I want to buy a Joco Cup 16oz
+      - Black please
+    compra: true
