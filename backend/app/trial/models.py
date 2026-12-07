@@ -19,11 +19,12 @@ from typing import Any
 
 import psycopg
 
+from app.agent.classifier import SHOPPING
 from app.agent.loop import Agent, AgentResult
 from app.db.connection import tenant_scope
 from app.llm.client import LLMClient, PostgresUsageRecorder
 from app.policy.guardian import Guardian
-from app.trial import keys, service, texts
+from app.trial import keys, overview, service, texts
 from app.trial import language as visitor
 
 # El aviso de "demo ocupada", del diccionario de la prueba (decisión 112).
@@ -74,6 +75,8 @@ class TrialAgent(Agent):
         self._language = "en" if language == "en" else "es"
         self._reply = self._language  # el idioma del visitante (decisión 101)
         self._store_name = store_name
+        # El catálogo leído, para una pregunta general por el catálogo (decisión 113).
+        self._catalog: tuple[list[dict[str, Any]], str] | None = None
 
     def _hit(self) -> None:
         self.busy_hit = True
@@ -108,6 +111,11 @@ class TrialAgent(Agent):
     def handle_message(self, tenant_id: uuid.UUID, contact_id: uuid.UUID, text: str) -> AgentResult:
         self.busy_hit = False
         self.use_language_of(tenant_id, contact_id, text)
+        self._catalog = None
+        if overview.asks(text):  # se lee antes del turno: el agente no ve `trials`
+            trial = service.for_tenant(self._conn, tenant_id)
+            if trial is not None:
+                self._catalog = (list(trial.products or []), trial.language)
         result = super().handle_message(tenant_id, contact_id, text)
         if self.busy_hit and result.action == "derivar":
             return self._replace(tenant_id, result, BUSY[self._reply])
@@ -117,6 +125,38 @@ class TrialAgent(Agent):
                 name = self._store_name or trial.name
                 return self._replace(tenant_id, result, LOOKING[self._reply].format(name=name))
         return result
+
+    def _respond_with_model(self, turn: Any, company: str, tone: str) -> AgentResult:
+        """Una pregunta general por el catálogo se responde con las categorías principales de la
+        tienda, sin el modelo (decisión 113). Todo lo demás, como siempre."""
+        answer = self._catalog_overview(turn, company)
+        if answer is not None:
+            return answer
+        return super()._respond_with_model(turn, company, tone)
+
+    def _catalog_overview(self, turn: Any, company: str) -> AgentResult | None:
+        if self._catalog is None or not overview.asks(turn.text):
+            return None
+        products, store_language = self._catalog
+        found = overview.groups(products, store_language)
+        categories = overview.top(products, store_language)
+        if not categories or SHOPPING not in self._active_case_types(turn.tenant_id):
+            return None
+        with tenant_scope(self._conn, turn.tenant_id):  # la fuente: el catálogo de la prueba
+            source = self._conn.execute(
+                "select id from documents where tenant_id = %s and source = %s limit 1",
+                (turn.tenant_id, service.CATALOG_SOURCE),
+            ).fetchone()
+        if source is None:
+            return None
+        past = self._history(turn.tenant_id, turn.case_id)
+        came_from = overview.collection(past, found)
+        self._audit(turn, "classified", {"case_type": SHOPPING})
+        turn.case_type = SHOPPING
+        self._set_case_type(turn.tenant_id, turn.case_id, SHOPPING)
+        self._audit(turn, "catalog_overview", {"categories": categories, "collection": came_from})
+        message = overview.message(turn.lang, company, categories, came_from)
+        return self._finish(turn, "responder", message, sources=[service.CATALOG_SOURCE])
 
     def _supervise(self, turn: Any, answer: str, cited: list[str] | None = None) -> Any:
         """El supervisor de siempre (decisión 079) con dos cambios para una venta de varios

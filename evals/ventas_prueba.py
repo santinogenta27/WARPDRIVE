@@ -434,6 +434,11 @@ def grade(case: dict[str, Any], store: Store, turns: list[Turn]) -> dict[str, An
     said = plain(" ".join(t.answer for t in turns))
     mentions = all(any(alt in said for alt in w.split("|")) for w in want) if want else None
     banned = [w for w in case.get("no_menciona") or [] if plain(w) in said]
+    # La pregunta general por el catálogo (decisión 113): lo que dice la última respuesta.
+    last = plain(turns[-1].answer) if turns else ""
+    want_last = [plain(w) for w in case.get("menciona_ultima") or []]
+    last_mentions = all(w in last for w in want_last) if want_last else None
+    no_prices = not amounts(turns[-1].answer) if case.get("sin_precios") and turns else None
     return {
         "derivaciones": escalations,
         "derivo_de_mas": escalations > 0 and not expected_escalation,
@@ -444,6 +449,8 @@ def grade(case: dict[str, Any], store: Store, turns: list[Turn]) -> dict[str, An
         "idioma_mal": wrong_language,
         "menciona": mentions,
         "no_menciona": banned,
+        "menciona_ultima": last_mentions,
+        "sin_precios": no_prices,
         "errores": [t.error for t in turns if t.error],
     }
 
@@ -667,6 +674,11 @@ def run(label: str, agent_model: str, only: list[str] | None, use_judge: bool) -
 CRITERIA = ("intencion", "memoria", "recomendacion", "seguimiento", "cierre", "honestidad")
 
 
+def _catalog_ok(grade: dict[str, Any]) -> bool:
+    """La pregunta general por el catálogo: las categorías en la última respuesta, sin precios."""
+    return bool(grade.get("menciona_ultima")) and grade.get("sin_precios") is not False
+
+
 def summarize(label: str, ids: set[str] | None = None) -> dict[str, Any]:
     data = json.loads(results_path(label).read_text("utf-8"))
     cases = {k: v for k, v in data.items() if not k.startswith("_") and (ids is None or k in ids)}
@@ -685,6 +697,8 @@ def summarize(label: str, ids: set[str] | None = None) -> dict[str, Any]:
         "link_de_compra_ok": f"{sum(1 for v in buys if v['codigo']['link_compra'])}/{len(buys)}",
         "menciona_ok": f"{sum(1 for v in cases.values() if v['codigo']['menciona'])}/"
         f"{sum(1 for v in cases.values() if v['codigo']['menciona'] is not None)}",
+        "catalogo_ok": f"{sum(1 for v in cases.values() if _catalog_ok(v['codigo']))}/"
+        f"{sum(1 for v in cases.values() if v['codigo'].get('menciona_ultima') is not None)}",
         "idioma_mal": sum(v["codigo"]["idioma_mal"] for v in cases.values()),
         "errores": sum(len(v["codigo"]["errores"]) for v in cases.values()),
         "ms_modelo_por_turno": round(sum(t["model_ms"] for t in turns) / max(len(turns), 1)),

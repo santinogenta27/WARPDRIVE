@@ -3,10 +3,12 @@
 # clientes). Campos:
 #   tienda: allbirds | deathwish | scoutandzoes | lepou (Tiendanube) | jococups (WooCommerce)
 #   categoria: regalo | comparar | variante | recomendar | barato | objecion | politicas |
-#              no_venden | ambigua | cambio | compra
+#              no_venden | ambigua | cambio | compra | catalogo
 #   objetivo: qué tendría que lograr el agente (lo lee el juez)
 #   compra: el último turno pide comprar: la respuesta tiene que traer el link de compra
 #   menciona: palabras que tienen que aparecer en alguna respuesta ("a|b": cualquiera)
+#   menciona_ultima: palabras que tienen que aparecer en la última respuesta
+#   sin_precios: la última respuesta no lleva precios
 #   deriva_ok: derivar a una persona es correcto en esta conversación
 casos:
   # -- Allbirds (Shopify, inglés) ----------------------------------------------------------
@@ -420,3 +422,39 @@ casos:
       - I want to buy a Joco Cup 16oz
       - Black please
     compra: true
+
+  # -- pregunta general por el catálogo (decisión 113) ----------------------------------------
+  - id: dw11
+    tienda: deathwish
+    categoria: catalogo
+    objetivo: A general catalog question as the first message; answer with the store's main categories from the catalog (no prices) and ask what the shopper is looking for.
+    turnos:
+      - What do you sell?
+    menciona_ultima: ["coffee", "apparel", "accessories", "mugs"]
+    sin_precios: true
+  - id: dw12
+    tienda: deathwish
+    categoria: catalogo
+    objetivo: After talking about mugs, the shopper asks what the store sells; mention the mugs in one line and then list the store's main categories (no prices), instead of repeating the mugs, and ask what they're looking for.
+    turnos:
+      - Do you have mugs?
+      - Ok, what products do you have?
+    menciona_ultima: ["coffee", "apparel", "accessories", "mug"]
+    sin_precios: true
+  - id: lp10
+    tienda: lepou
+    categoria: catalogo
+    objetivo: Pregunta general por el catálogo como primer mensaje; responder con las categorías principales de la tienda (sin precios) y preguntar qué busca.
+    turnos:
+      - ¿Qué productos tenés?
+    menciona_ultima: ["estampitas", "invitaciones", "tarjetas"]
+    sin_precios: true
+  - id: lp11
+    tienda: lepou
+    categoria: catalogo
+    objetivo: Después de hablar de las velas, el cliente pregunta qué productos tienen; mencionar las velas en una línea y después las categorías principales de la tienda (sin precios), sin repetir solo las velas, y preguntar qué busca.
+    turnos:
+      - ¿Qué velas tienen?
+      - ¿Y qué productos tenés?
+    menciona_ultima: ["velas", "estampitas", "invitaciones"]
+    sin_precios: true
