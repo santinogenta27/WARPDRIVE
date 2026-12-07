@@ -247,6 +247,8 @@ def present(
         found["description"] = str(product["description"])[:MAX_DESCRIPTION]
     if product.get("url"):
         found["url"] = product["url"]
+    if product.get("image"):  # el chat la muestra con el producto
+        found["image"] = product["image"]
     if colors:
         found["colors"] = colors
     if sizes:

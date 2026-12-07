@@ -2,7 +2,7 @@
 
 Corre conversaciones de varios turnos contra pruebas reales ya armadas (tiendas leídas de su web
 pública, en la base de staging) por el mismo camino que el chat (`handle_inbound`), con el agente
-de la prueba y su clave (`TRIAL_GEMINI_API_KEY`). Nada de la plataforma.
+de la prueba y su clave propia (la que lee `app.trial.keys`). Nada de la plataforma.
 
 - Con código: derivaciones, precios que no están en el catálogo ni en las políticas, links que no
   salieron de una herramienta ni del sitio, link de compra en los pedidos de compra, búsqueda en

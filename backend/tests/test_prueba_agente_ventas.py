@@ -231,7 +231,7 @@ def test_la_busqueda_muestra_las_variantes_reales_sin_unidades_inventadas(
         False,
     )
     assert all("stock" not in v for v in runner["variants"])  # nada de "quedan 10"
-    assert "image" not in runner
+    assert runner["image"] == "https://cdn.shopify.com/r.jpg"
 
 
 def test_el_carrito_lleva_el_color_y_el_talle_elegidos_con_su_precio(
