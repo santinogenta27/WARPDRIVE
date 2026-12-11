@@ -1,8 +1,9 @@
 """El agente del chat de una prueba gratis (decisión 100).
 
-Es el mismo agente que se vende (`Agent`), con el modelo y los embeddings de la prueba: Gemini con
-la clave propia de la prueba (la lee `keys`), por `LLMClient` y con el uso en `usage`. Nunca con
-las claves de la plataforma.
+Es el mismo agente que se vende (`Agent`), con el modelo y los embeddings de la prueba: Groq y, de
+respaldo, Gemini, con las claves propias de la prueba (las lee `keys`, decisión 114); los
+embeddings, con Gemini. Todo por `LLMClient` y con el uso en `usage`. Nunca con las claves de la
+plataforma.
 
 Sin la clave, o con su cuota agotada, el agente no tiene modelo y deriva el caso, como cualquier
 empresa (decisión 098): el mensaje del visitante queda guardado. Lo único que cambia es lo que
@@ -70,7 +71,8 @@ class TrialAgent(Agent):
     ) -> None:
         recorder = PostgresUsageRecorder(conn)
         self.busy_hit = False
-        llm = LLMClient(provider=keys.TrialProvider(on_busy=self._hit), recorder=recorder)
+        # Groq primero y Gemini de respaldo, los dos con las claves de la prueba (decisión 114).
+        llm = LLMClient(provider=keys.TrialChatProvider(on_busy=self._hit), recorder=recorder)
         super().__init__(conn, llm, keys.TrialEmbedder(recorder, on_busy=self._hit), guardian)
         self._language = "en" if language == "en" else "es"
         self._reply = self._language  # el idioma del visitante (decisión 101)

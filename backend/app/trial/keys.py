@@ -1,4 +1,9 @@
-"""La clave de Gemini de la prueba gratis (decisiones 099 y 100).
+"""Las claves de la prueba gratis (decisiones 099, 100 y 114).
+
+El chat de la prueba va primero con Groq (`TRIAL_GROQ_API_KEY`, modelo de `TRIAL_GROQ_MODEL`) y,
+si Groq da 429 o falla, con Gemini (`TRIAL_GEMINI_API_KEY`): `TrialChatProvider`. El armado y los
+embeddings siguen solo con Gemini. Lo que sigue sobre la clave de Gemini vale igual para la de
+Groq: solo la prueba la usa, se lee solo acá y nunca cae en las claves de la plataforma.
 
 La prueba gratis usa SOLO `TRIAL_GEMINI_API_KEY`, y esa clave la usa SOLO la prueba. Es el único
 lugar que lee la variable (un test lo verifica).
@@ -12,10 +17,12 @@ lugar que lee la variable (un test lo verifica).
   cada mensaje. Un 429 por minuto no bloquea nada: se renueva solo.
 """
 
+import logging
 import os
 import threading
 import time
 import uuid
+from dataclasses import replace
 from functools import lru_cache
 from typing import Any
 
@@ -24,15 +31,29 @@ import httpx
 from app.llm.embedder import Embedder, InputType
 from app.llm.errors import QuotaExhausted
 from app.llm.gemini import GeminiEmbedder, GeminiProvider, GeminiTransport
+from app.llm.groq import GroqProvider, GroqTransport
 from app.llm.types import LLMResponse, UsageRecorder
 
+logger = logging.getLogger(__name__)
 ENV = "TRIAL_GEMINI_API_KEY"
+GROQ_ENV = "TRIAL_GROQ_API_KEY"
+GROQ_MODEL_ENV = "TRIAL_GROQ_MODEL"
+# El más rápido con tool calling de la cuenta, y el mejor en los evals de Acme (decisión 020).
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
+# Groq responde en ~1 s: si tarda mucho más, sale por Gemini.
+GROQ_TIMEOUT = httpx.Timeout(20.0, connect=5.0)
+# Cuánto descansa Groq antes de volver a probarlo: tras un 429 por minuto (8000 tokens por
+# minuto: ~2 llamadas de la prueba), tras la cuota diaria y tras cualquier otra falla.
+GROQ_REST_MINUTE = 20.0
+GROQ_REST_DAILY = 3600.0
+GROQ_REST_ERROR = 60.0
 BUSY_SECONDS = 300.0
 # El armado no espera: una sola llamada, con timeout corto. Si falla, sigue por texto.
 EMBED_TIMEOUT = httpx.Timeout(12.0, connect=5.0)
 CHAT_TIMEOUT = httpx.Timeout(60.0, connect=5.0)
 _lock = threading.Lock()
 _busy_until = 0.0
+_groq_rest_until = 0.0
 
 
 class TrialBusy(QuotaExhausted):
@@ -50,6 +71,18 @@ def http_client(timeout: httpx.Timeout = CHAT_TIMEOUT) -> httpx.Client:
     return httpx.Client(timeout=timeout)
 
 
+def groq_api_key() -> str:
+    return os.environ.get(GROQ_ENV) or ""
+
+
+def groq_model() -> str:
+    return os.environ.get(GROQ_MODEL_ENV) or DEFAULT_GROQ_MODEL
+
+
+def groq_http_client() -> httpx.Client:
+    return httpx.Client(timeout=GROQ_TIMEOUT)
+
+
 def busy() -> bool:
     return time.monotonic() < _busy_until
 
@@ -61,10 +94,12 @@ def mark_busy() -> None:
 
 
 def reset() -> None:
-    global _busy_until
+    global _busy_until, _groq_rest_until
     with _lock:
         _busy_until = 0.0
+        _groq_rest_until = 0.0
     _chat_transport.cache_clear()
+    _groq_transport.cache_clear()
 
 
 def _check() -> str:
@@ -109,6 +144,109 @@ class TrialProvider:
             if error.daily and not isinstance(error, TrialBusy):  # la por minuto se renueva sola
                 mark_busy()
             raise TrialBusy(str(error)) from error
+
+
+@lru_cache(maxsize=4)
+def _groq_transport(key: str) -> GroqTransport:
+    """Uno por clave y por proceso. Sin esperas ni reintentos: ante un 429 (o cualquier falla)
+    la llamada sale enseguida por Gemini, que es más rápido que esperar a que Groq renueve sus
+    tokens del minuto."""
+    return GroqTransport(
+        api_key=key, http_client=groq_http_client(), min_tokens=0, max_retries=0, max_wait=90.0
+    )
+
+
+def _groq_rest(seconds: float) -> None:
+    global _groq_rest_until
+    with _lock:
+        _groq_rest_until = max(_groq_rest_until, time.monotonic() + seconds)
+
+
+def _groq_resting() -> bool:
+    return time.monotonic() < _groq_rest_until
+
+
+class TrialChatProvider:
+    """El modelo del chat de la prueba (decisión 114): Groq con su clave de la prueba y, si no
+    hay clave, está descansando o la llamada falla (429, 5xx, red, una salida que Groq no pudo
+    interpretar, un modelo sin precio), la misma llamada por Gemini con la clave de la prueba
+    (`TrialProvider`), con el evento "respaldo". Con Gemini, el chat piensa lo mínimo."""
+
+    def __init__(self, on_busy: Any = None) -> None:
+        self._gemini = TrialProvider(on_busy=on_busy)
+
+    def create(
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, Any]],
+        max_tokens: int,
+        system: str | None = None,
+        **options: Any,
+    ) -> LLMResponse:
+        key = groq_api_key()
+        if not key:  # sin Groq configurado, Gemini es el modelo de la prueba (como antes)
+            return self._create_gemini(model, messages, max_tokens, system, options)
+        if not _groq_resting():
+            response = self._groq(key, model, messages, max_tokens, system, options)
+            if response is not None:
+                return response
+        fallback = self._create_gemini(model, messages, max_tokens, system, options)
+        return replace(fallback, events=(*fallback.events, "respaldo"))
+
+    def _groq(
+        self,
+        key: str,
+        model: str,
+        messages: list[dict[str, Any]],
+        max_tokens: int,
+        system: str | None,
+        options: dict[str, Any],
+    ) -> LLMResponse | None:
+        target = groq_model()
+        try:
+            provider = GroqProvider(
+                _groq_transport(key), models={m: target for m in _REQUESTED_MODELS}
+            )
+            response = provider.create(
+                model=model,
+                messages=messages,
+                max_tokens=max_tokens,
+                system=system,
+                **{**options, "output_config": {"effort": "low"}},  # el mínimo de gpt-oss
+            )
+        except QuotaExhausted as error:
+            _groq_rest(GROQ_REST_DAILY if error.daily else GROQ_REST_MINUTE)
+            logger.info("Prueba: Groq sin cuota (%s); sigue con Gemini", error)
+            return None
+        except Exception as error:  # noqa: BLE001 — cualquier falla de Groq sale por Gemini
+            _groq_rest(GROQ_REST_ERROR)
+            logger.warning("Prueba: Groq falló (%s); sigue con Gemini", type(error).__name__)
+            return None
+        if response.stop_reason == "refusal":  # Groq no pudo generar una salida válida
+            logger.info("Prueba: Groq no generó una salida válida; sigue con Gemini")
+            return None
+        return response
+
+    def _create_gemini(
+        self,
+        model: str,
+        messages: list[dict[str, Any]],
+        max_tokens: int,
+        system: str | None,
+        options: dict[str, Any],
+    ) -> LLMResponse:
+        return self._gemini.create(
+            model=model,
+            messages=messages,
+            max_tokens=max_tokens,
+            system=system,
+            **{**options, "output_config": {"effort": "minimal"}},
+        )
+
+
+# Los modelos que pide el agente (agente, clasificador y supervisor): todos van al de Groq.
+_REQUESTED_MODELS = ("claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5")
 
 
 class TrialEmbedder:

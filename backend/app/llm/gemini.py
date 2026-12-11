@@ -20,6 +20,7 @@ from app.llm.embedder import InputType
 from app.llm.errors import QuotaExhausted
 from app.llm.pricing import PRICES, cost_usd
 from app.llm.types import LLMResponse, TokenUsage, ToolCall, UsageRecorder
+from app.obs import timing
 
 API_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
@@ -34,7 +35,8 @@ EMBEDDING_FORMATS = {
     "document": "title: none | text: {}",
     "query": "task: search result | query: {}",
 }
-EFFORT_TO_THINKING = {"low": "LOW", "medium": "MEDIUM", "high": "HIGH"}
+# "minimal": el nivel más bajo de los Flash; lo pide el chat de la prueba (decisión 114).
+EFFORT_TO_THINKING = {"minimal": "MINIMAL", "low": "LOW", "medium": "MEDIUM", "high": "HIGH"}
 TOOL_CHOICE_MODES = {"auto": "AUTO", "any": "ANY", "tool": "ANY", "none": "NONE"}
 REFUSAL_REASONS = {"SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION"}
 RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504}
@@ -93,7 +95,7 @@ class GeminiTransport:
             except httpx.TransportError:  # timeout o corte de red
                 if last:
                     raise
-                self._sleep(self._backoff(attempt))
+                self._wait(self._backoff(attempt))
                 continue
             if response.status_code < 400:
                 data: dict[str, Any] = response.json()
@@ -111,14 +113,19 @@ class GeminiTransport:
                         f"{model} siguió sin cuota tras {self._max_retries} reintentos", daily=False
                     )
                 response.raise_for_status()
-            self._sleep(min(self._max_wait, _retry_delay(error) or self._backoff(attempt)))
+            self._wait(min(self._max_wait, _retry_delay(error) or self._backoff(attempt)))
         raise AssertionError("inalcanzable")
+
+    def _wait(self, seconds: float) -> None:
+        """La pausa entre llamadas o antes de reintentar: se mide aparte de la generación."""
+        with timing.step(timing.WAIT, "Gemini"):
+            self._sleep(seconds)
 
     def _pause(self) -> None:
         if self._last_call is not None:
             wait = self._last_call + self._min_interval - self._clock()
             if wait > 0:
-                self._sleep(wait)
+                self._wait(wait)
         self._last_call = self._clock()
 
     def _backoff(self, attempt: int) -> float:

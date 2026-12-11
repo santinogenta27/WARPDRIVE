@@ -158,6 +158,8 @@ class GroqTransport:
                     )
                 response.raise_for_status()
             self._wait(min(self._max_wait, wait if wait is not None else self._backoff(attempt)))
+        if bad_generations:  # sin reintentos que alcancen (max_retries chico, decisión 114)
+            raise GroqGenerationFailed(f"{model} generó {bad_generations} salidas inválidas")
         raise AssertionError("inalcanzable")
 
     def _wait(self, seconds: float) -> None:
