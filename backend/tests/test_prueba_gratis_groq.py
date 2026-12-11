@@ -324,3 +324,62 @@ def test_la_prueba_no_usa_la_clave_de_groq_de_la_plataforma(
     _ask(_chat(_Recorder()))
     assert "clave-de-groq-de-la-plataforma" not in groq.keys
     assert "clave-de-gemini-de-la-plataforma" not in gemini.keys
+
+
+# -- los tokens por minuto de Groq (decisión 115) ------------------------------------------------
+def _ask_big(llm: LLMClient, chars: int) -> Any:
+    """Una llamada del tamaño de la del agente después de buscar (un resultado largo)."""
+    return llm.complete(
+        tenant_id=uuid.uuid4(),
+        model="claude-sonnet-5-5",
+        messages=[{"role": "user", "content": "x" * chars}],
+        max_tokens=4096,
+    )
+
+
+def test_una_llamada_que_no_entra_en_el_minuto_de_groq_va_directo_a_gemini(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Con 8000 tokens por minuto, la llamada del agente después de buscar no entra: intentarla
+    daba un 429 y dejaba a Groq descansando también para las llamadas chicas."""
+    groq, gemini = _Groq(), _Gemini()
+    _apis(monkeypatch, groq, gemini)
+    recorder = _Recorder()
+    llm = _chat(recorder)
+
+    _ask_big(llm, keys.GROQ_TOKENS_PER_MINUTE * keys.CHARS_PER_TOKEN)
+    assert groq.bodies == []  # ni lo intenta
+    assert gemini.keys == [GEMINI_KEY]
+    assert "respaldo" in recorder.rows[-1]["events"]
+
+    _ask(llm)  # una chica sigue yendo a Groq: no quedó descansando
+    assert len(groq.bodies) == 1
+    assert not keys._groq_resting()
+
+
+def test_groq_cuenta_lo_que_gasto_en_el_ultimo_minuto(monkeypatch: pytest.MonkeyPatch) -> None:
+    groq, gemini = _Groq(), _Gemini()
+    _apis(monkeypatch, groq, gemini)
+    now = [1000.0]
+    monkeypatch.setattr(keys.time, "monotonic", lambda: now[0])
+    llm = _chat(_Recorder())
+    big = (keys.GROQ_TOKENS_PER_MINUTE // 2) * keys.CHARS_PER_TOKEN
+
+    _ask_big(llm, big)  # la mitad del minuto: entra
+    assert len(groq.bodies) == 1
+    keys._groq_note(keys.GROQ_TOKENS_PER_MINUTE // 2)  # lo que Groq contó de esa llamada
+    _ask_big(llm, big)  # la otra mitad ya no
+    assert len(groq.bodies) == 1 and len(gemini.keys) == 1
+
+    now[0] += 61.0  # pasó el minuto
+    _ask_big(llm, big)
+    assert len(groq.bodies) == 2
+
+
+def test_el_max_tokens_del_agente_no_cuenta_entero() -> None:
+    """El agente pide 4096 de salida y Groq no los cuenta: una llamada de ~4000 tokens de entrada
+    tiene que entrar en un minuto vacío."""
+    messages = [{"role": "user", "content": "x" * (4000 * keys.CHARS_PER_TOKEN)}]
+    tokens = keys.estimate_tokens(messages, "", 4096, {})
+    assert tokens < keys.GROQ_TOKENS_PER_MINUTE
+    assert tokens >= 4000

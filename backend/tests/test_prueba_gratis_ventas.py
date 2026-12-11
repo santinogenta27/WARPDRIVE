@@ -191,14 +191,16 @@ def test_shopify_de_punta_a_punta_con_informe_y_aviso_al_operador(
     ready = service.find(conn, token)
     assert ready is not None and ready.status == "ready", ready.progress if ready else None
     assert ready.name == "Remeras Sol"
-    assert len(ready.products) == service.MAX_PRODUCTS  # 161 sin la tarjeta de regalo; tope 150
+    # Shopify da el catálogo entero (decisión 115): los 161, sin la tarjeta de regalo.
+    assert len(ready.products) == 161 > service.MAX_PRODUCTS
     runner = ready.products[0]
     assert runner["name"] == "Men's Runner NZ Slip On"
     assert {"Mushroom (Mushroom Sole)", "Natural Black (Black Sole)", "8.5"} <= set(
         runner["variants"]
     )
     quality = ready.progress["quality"]
-    assert quality["source"] == "shopify_json" and quality["by_source"] == {"shopify_json": 150}
+    assert quality["source"] == "shopify_json" and quality["by_source"] == {"shopify_json": 161}
+    assert quality["complete"] is True and ready.complete
     assert quality["discarded"]["gift_card"] == 1
     assert {"shipping", "returns"} <= set(quality["policies"])
     # Los pedidos de ejemplo usan productos distintos entre sí.
@@ -212,7 +214,8 @@ def test_shopify_de_punta_a_punta_con_informe_y_aviso_al_operador(
         "remeras-sol.example",
         "duena@remeras-sol.example",
         "English",
-        "150",
+        "161",
+        "Catálogo completo: sí",
         f"https://agente.example/probar/{token}",
         "shopify_json",
         "gift_card: 1",

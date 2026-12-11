@@ -17,6 +17,7 @@ lugar que lee la variable (un test lo verifica).
   cada mensaje. Un 429 por minuto no bloquea nada: se renueva solo.
 """
 
+import json
 import logging
 import os
 import threading
@@ -47,6 +48,12 @@ GROQ_TIMEOUT = httpx.Timeout(20.0, connect=5.0)
 GROQ_REST_MINUTE = 20.0
 GROQ_REST_DAILY = 3600.0
 GROQ_REST_ERROR = 60.0
+# Los tokens por minuto del plan gratis de Groq (los mismos en todos sus modelos de chat). Una
+# llamada que no entra en lo que queda del minuto va directo a Gemini (decisión 115): intentarla
+# daba un 429 y dejaba a Groq descansando, también para las llamadas chicas que sí entraban.
+GROQ_TOKENS_PER_MINUTE = 8000
+CHARS_PER_TOKEN = 4  # estimación (JSON y texto); si queda corta, el 429 cae en Gemini igual
+EXPECTED_OUTPUT = 512  # la salida que se cuenta de una llamada (una respuesta del chat)
 BUSY_SECONDS = 300.0
 # El armado no espera: una sola llamada, con timeout corto. Si falla, sigue por texto.
 EMBED_TIMEOUT = httpx.Timeout(12.0, connect=5.0)
@@ -54,6 +61,7 @@ CHAT_TIMEOUT = httpx.Timeout(60.0, connect=5.0)
 _lock = threading.Lock()
 _busy_until = 0.0
 _groq_rest_until = 0.0
+_groq_spent: list[tuple[float, int]] = []  # (cuándo, tokens) del último minuto
 
 
 class TrialBusy(QuotaExhausted):
@@ -98,6 +106,7 @@ def reset() -> None:
     with _lock:
         _busy_until = 0.0
         _groq_rest_until = 0.0
+        _groq_spent.clear()
     _chat_transport.cache_clear()
     _groq_transport.cache_clear()
 
@@ -166,6 +175,30 @@ def _groq_resting() -> bool:
     return time.monotonic() < _groq_rest_until
 
 
+def estimate_tokens(
+    messages: list[dict[str, Any]], system: str | None, max_tokens: int, options: dict[str, Any]
+) -> int:
+    """Los tokens que Groq cuenta para una llamada: la entrada (sistema, mensajes y herramientas)
+    más una salida típica. No el `max_tokens` entero: el agente pide 4096 y Groq no los cuenta
+    (una llamada de 4000 tokens de entrada pasa con 8000 por minuto)."""
+    text = json.dumps([system, messages, options.get("tools")], ensure_ascii=False, default=str)
+    return len(text) // CHARS_PER_TOKEN + min(max_tokens, EXPECTED_OUTPUT)
+
+
+def _groq_fits(tokens: int) -> bool:
+    """¿Entra en lo que queda de los tokens del minuto de Groq (los de este proceso)?"""
+    now = time.monotonic()
+    with _lock:
+        _groq_spent[:] = [(at, n) for at, n in _groq_spent if now - at < 60.0]
+        used = sum(n for _, n in _groq_spent)
+    return used + tokens <= GROQ_TOKENS_PER_MINUTE
+
+
+def _groq_note(tokens: int) -> None:
+    with _lock:
+        _groq_spent.append((time.monotonic(), tokens))
+
+
 class TrialChatProvider:
     """El modelo del chat de la prueba (decisión 114): Groq con su clave de la prueba y, si no
     hay clave, está descansando o la llamada falla (429, 5xx, red, una salida que Groq no pudo
@@ -187,10 +220,14 @@ class TrialChatProvider:
         key = groq_api_key()
         if not key:  # sin Groq configurado, Gemini es el modelo de la prueba (como antes)
             return self._create_gemini(model, messages, max_tokens, system, options)
-        if not _groq_resting():
+        estimate = estimate_tokens(messages, system, max_tokens, options)
+        if not _groq_resting() and _groq_fits(estimate):
             response = self._groq(key, model, messages, max_tokens, system, options)
             if response is not None:
+                usage = response.usage
+                _groq_note(max(int(usage.input_tokens or 0) + int(usage.output_tokens or 0), 1))
                 return response
+            _groq_note(estimate)  # lo que Groq contó aunque no respondiera
         fallback = self._create_gemini(model, messages, max_tokens, system, options)
         return replace(fallback, events=(*fallback.events, "respaldo"))
 

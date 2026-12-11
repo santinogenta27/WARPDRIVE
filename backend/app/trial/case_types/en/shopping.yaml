@@ -1,5 +1,5 @@
 nombre: shopping
-objetivo: Sell like a great store clerk. A shopper asking whether the store sells something, looking for a product, asking for a recommendation or a gift, comparing products, asking for the cheapest one or for something within a budget, doubting because of the price, asking about sizes, colors, stock or prices, or ready to buy
+objetivo: Sell like a great store clerk. A shopper asking whether the store sells something, looking for a product, asking for a recommendation or a gift, comparing products, asking for the cheapest one or for something within a budget, doubting because of the price, asking about sizes, colors, stock, prices or variants, or about the weight, material, measurements or karat of a product, or ready to buy
 datos_necesarios: []
 herramientas: [buscar_productos, armar_carrito]
 condiciones:
@@ -12,10 +12,24 @@ condiciones:
     document. Search with the catalog's words and language (for "medias" search "socks").
   - For the cheapest product use sort price_asc (with a product word, or an empty query for the
     whole catalog). For a budget, use max_price with the shopper's budget, also in later turns.
-  - Recommend two or three real products at most, each with its price (the price range if its
-    variants cost different, and "was X" if it is on sale), and say in a few words how they
-    differ, only with what the result says (name, category, description, colors, sizes). When
-    asked which one you would pick, pick one and say why in one sentence.
+    Say "the cheapest" or "the most expensive" only if the result has catalog_complete true; if
+    not, say "among the ones I have loaded".
+  - For a specific variant (karat, width and length, like "10K, 5 mm, 22 inches"), put those measures
+    in the query ("10K solid cuban chain 5mm 22in"). If products have requested_variant, answer
+    with the best match (the first one), with its price, whether it is in stock and its url
+    copied letter by letter (it opens that variant); others only if asked. If it has
+    requested_variant_exists false, say that combination isn't available and offer the
+    closest_variants, each with its price and url.
+  - For a recommendation or a gift ("a 14K ring for a gift"), search right away and recommend
+    two or three real products at most, each with its price (the price range if its variants
+    cost different, and "was X" if it is on sale) and its url, and say in a few words how they
+    differ, only with what the result says (name, category, description, specs, colors, sizes).
+    Don't ask before showing options and don't hand off. When asked which one you would pick,
+    pick one and say why in one sentence.
+  - Weight, material and measurements come from specs and from each variant's weight_grams.
+  - To compare prices between two karats or options, compare the same variant (same width and
+    length, from the same product if possible, as in same_variant_comparison) and give the difference (same_variant_price_difference)
+    with both prices.
   - If the result doesn't say something the shopper asks (a material, how long it lasts, the
     fit, the taste), say you don't have that detail and share what you do know. Never make up a
     feature, a price, a size or stock.

@@ -16,6 +16,7 @@ Lo que devuelven los sitios es dato: solo se leen los campos de producto.
 
 import gzip
 import json
+import os
 import re
 import threading
 import time
@@ -32,6 +33,10 @@ from app.trial import catalog
 from app.trial.catalog import Product
 
 MAX_PRODUCTS = 150
+# Shopify da el catálogo entero por /products.json (decisión 115): hasta este tope, configurable.
+SHOPIFY_MAX_ENV = "TRIAL_SHOPIFY_MAX_PRODUCTS"
+SHOPIFY_MAX_PRODUCTS = 2000
+SHOPIFY_PAGE_INTERVAL = 1.0  # entre páginas de /products.json: despacio, una por segundo
 FIRST_PRODUCTS = 10  # por sitemap: estas en el armado, el resto en segundo plano
 MAX_LLM_CALLS = 20
 MIN_INTERVAL = 0.25  # entre pedidos al mismo sitio (4 por segundo como máximo)
@@ -386,6 +391,9 @@ class Catalog:
     llms_text: str = ""
     requests: int = 0
     statuses: dict[str, int] = field(default_factory=dict)  # estados HTTP de las fuentes
+    # Se leyó el catálogo entero (decisión 115): la fuente llegó a su última página sin tope,
+    # sin plazo vencido y sin bloqueo. Solo así se puede decir "el más barato" de la tienda.
+    complete: bool = False
 
     @property
     def by_source(self) -> dict[str, int]:
@@ -409,8 +417,10 @@ def read_catalog(
     site: Site | None = None,
     robots: Robots | None = None,
     pace: Pace | None = None,
+    shopify_limit: int | None = None,
 ) -> Catalog:
-    """El catálogo de la tienda por la primera fuente que dé productos. Nunca lanza."""
+    """El catálogo de la tienda por la primera fuente que dé productos. Nunca lanza.
+    `shopify_limit`: el tope para Shopify (sin él, `limit`)."""
     found = Catalog()
     if site is None:
         try:
@@ -425,7 +435,10 @@ def read_catalog(
     try:
         found.llms_text = _llms(polite)
         readers: list[tuple[str, Callable[[], list[Product]]]] = [
-            ("shopify", lambda: _shopify(polite, found, limit, deadline, markup)),
+            (
+                "shopify",
+                lambda: _shopify(polite, found, shopify_limit or limit, deadline, markup),
+            ),
             ("woocommerce", lambda: _woocommerce(polite, found, limit, deadline)),
             ("squarespace", lambda: _squarespace(polite, found, limit, deadline, markup, url)),
         ]
@@ -450,6 +463,13 @@ def read_catalog(
 
 
 # -- Shopify ---------------------------------------------------------------------------------------
+def shopify_max_products() -> int:
+    """El tope de productos de una tienda Shopify (`TRIAL_SHOPIFY_MAX_PRODUCTS`, 2000 si no está
+    o no es un número positivo)."""
+    raw = os.environ.get(SHOPIFY_MAX_ENV, "").strip()
+    return int(raw) if raw.isdigit() and int(raw) > 0 else SHOPIFY_MAX_PRODUCTS
+
+
 def _shopify(
     polite: Polite, found: Catalog, limit: int, deadline: float | None, markup: str
 ) -> list[Product]:
@@ -462,7 +482,11 @@ def _shopify(
         found.currency = active.group(1) if active else ""
     raw: list[Product] = []
     page = 1
+    ended = False  # llegó a la última página (una con menos de 250)
     while _left(deadline):
+        if page > 1:
+            time.sleep(SHOPIFY_PAGE_INTERVAL)  # despacio: además del ritmo de `Polite`
+        # Un 429 o un 403 corta acá (`Polite` espera una sola vez): nunca se evade un bloqueo.
         data = polite.json(polite.url(f"/products.json?limit={SHOPIFY_PAGE}&page={page}"))
         items = data.get("products") if isinstance(data, dict) else None
         if not isinstance(items, list):
@@ -471,7 +495,10 @@ def _shopify(
             product = _shopify_product(item, polite.origin, found)
             if product is not None:
                 raw.append(product)
-        if len(items) < SHOPIFY_PAGE or len(catalog.select(raw, limit)) >= limit:
+        if len(items) < SHOPIFY_PAGE:
+            ended = True
+            break
+        if len(catalog.select(raw, limit)) >= limit:
             break
         page += 1
     kept = _keep(raw, limit, found)
@@ -479,6 +506,7 @@ def _shopify(
         found.source = "shopify_json"
         found.platform = "shopify"
         found.policy_urls.extend(polite.url(f"/policies/{name}") for name in SHOPIFY_POLICIES)
+        found.complete = ended and len(kept) < limit
     return kept
 
 
@@ -529,6 +557,29 @@ def _shopify_skus(
     return tuple(found)[: catalog.MAX_SKUS]
 
 
+def _shopify_option_names(item: dict[str, Any]) -> tuple[str, ...]:
+    """Los nombres de las opciones que van en el talle, en su orden ("Chain Width", "Chain
+    Length"): las mismas que `_shopify_skus` junta con " / ". Sin la que es un color."""
+    names = [
+        catalog.clean_text(o.get("name") if isinstance(o, dict) else o, 30)
+        for o in item.get("options") or []
+    ]
+    color_at = next((n for n, name in enumerate(names) if catalog._COLOR_OPTION.search(name)), None)
+    return tuple(
+        name for n, name in enumerate(names) if n != color_at and catalog.real_option(name)
+    )
+
+
+def _shopify_grams(variants: list[dict[str, Any]]) -> tuple[tuple[str, int], ...]:
+    """El peso que publica la tienda por variante (`grams`), solo si es mayor que cero."""
+    found = []
+    for variant in variants:
+        grams = variant.get("grams")
+        if variant.get("id") and isinstance(grams, int | float) and grams > 0:
+            found.append((str(variant["id"]), int(grams)))
+    return tuple(found)[: catalog.MAX_SKUS]
+
+
 def _shopify_product(item: Any, origin: str, found: Catalog) -> Product | None:
     if not isinstance(item, dict):
         return None
@@ -549,6 +600,7 @@ def _shopify_product(item: Any, origin: str, found: Catalog) -> Product | None:
         category=kind or catalog.clean_text(tags[0] if tags else "", 60),
         description=catalog.short_description(item.get("body_html")),
         source="shopify_json",
+        specs=catalog.specs(item.get("body_html")),
     )
     images = item.get("images") or []
     image = images[0].get("src", "") if images and isinstance(images[0], dict) else ""
@@ -596,6 +648,8 @@ def _shopify_product(item: Any, origin: str, found: Catalog) -> Product | None:
             if label in ids
         ),
         skus=skus,
+        option_names=_shopify_option_names(item) if skus else (),
+        grams=_shopify_grams(variants),
         **base,
     )
     if product is None:

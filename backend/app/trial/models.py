@@ -61,6 +61,32 @@ def denies_product(text: str) -> bool:
     return bool(DENIAL.search(text.replace("’", "'")))
 
 
+# "El más barato" o "el más caro" de la tienda, solo con el catálogo entero (decisión 115). Si no,
+# se agrega "entre los que tengo cargados" en código, no solo en el prompt.
+SUPERLATIVE = re.compile(
+    # Con artículo ("el anillo más barato") y sin "que": "es más caro que…" compara.
+    r"\b(?:el|la|los|las|lo)(?: (?!(?:es|son|sale|salen|cuesta|cuestan)\b)[\wáéíóúñ]+){0,2}"
+    r" m[aá]s (?:barat[oa]s?|econ[oó]mic[oa]s?|"
+    r"car[oa]s?|accesibles?|costos[oa]s?)\b(?! que\b)|\bde (?:menor|mayor) precio\b"
+    r"|\b(?:the )?(?:cheapest|least expensive|most expensive|most affordable|"
+    r"lowest[- ]priced|highest[- ]priced)\b",
+    re.IGNORECASE,
+)
+LOADED = {"es": "entre los que tengo cargados", "en": "among the ones I have loaded"}
+
+
+def qualify_superlative(text: str, language: str) -> str:
+    """La primera vez que dice "el más barato" (o "the cheapest"), le agrega "entre los que
+    tengo cargados". Sin cambios si ya lo dice o si no hay superlativo."""
+    qualifier = LOADED["en" if language == "en" else "es"]
+    if any(q in text.lower() for q in LOADED.values()):
+        return text
+    found = SUPERLATIVE.search(text)
+    if found is None:
+        return text
+    return f"{text[: found.end()]} ({qualifier}){text[found.end() :]}"
+
+
 class TrialAgent(Agent):
     def __init__(
         self,
@@ -123,9 +149,17 @@ class TrialAgent(Agent):
             return self._replace(tenant_id, result, BUSY[self._reply])
         if result.action in ("responder", "ejecutar") and denies_product(result.message):
             trial = service.for_tenant(self._conn, tenant_id)
-            if trial is not None and trial.indexing:
+            # Con el catálogo entero (decisión 115) el segundo plano solo lee páginas: no
+            # encontrarlo no es "todavía no lo cargué".
+            if trial is not None and trial.indexing and not trial.complete:
                 name = self._store_name or trial.name
                 return self._replace(tenant_id, result, LOOKING[self._reply].format(name=name))
+        if result.action in ("responder", "ejecutar") and SUPERLATIVE.search(result.message):
+            trial = service.for_tenant(self._conn, tenant_id)
+            if trial is not None and not trial.complete:
+                qualified = qualify_superlative(result.message, self._reply)
+                if qualified != result.message:
+                    return self._replace(tenant_id, result, qualified)
         return result
 
     def _respond_with_model(self, turn: Any, company: str, tone: str) -> AgentResult:

@@ -44,7 +44,8 @@ TRIAL_DAYS = 7
 CODE_TTL = timedelta(minutes=15)
 MAX_CODE_ATTEMPTS = 5
 MAX_PER_IP = 3  # pruebas por IP por día
-MAX_PRODUCTS = 150  # decisión 101
+MAX_PRODUCTS = 150  # decisión 101 (Shopify: `sources.shopify_max_products`, decisión 115)
+CATALOG_DOC_PRODUCTS = 300  # productos en el documento del catálogo que indexa el RAG
 SUMMARY_AFTER = 5  # mensajes: después, la página muestra el resumen de la prueba
 WHATSAPP = "5491128492480"  # el equipo de ventas (una persona)
 SAMPLE_PHONE = "+10000001001"  # el cliente de los pedidos de ejemplo (el visitante)
@@ -181,6 +182,12 @@ class Trial:
     def indexing(self) -> bool:
         """¿El catálogo se sigue leyendo en segundo plano? (decisión 109)"""
         return self.progress.get("background") == "pending"
+
+    @property
+    def complete(self) -> bool:
+        """¿Se leyó el catálogo entero de la tienda? (decisión 115). El segundo plano de una
+        tienda así solo lee páginas: el catálogo ya está entero."""
+        return bool((self.progress.get("quality") or {}).get("complete"))
 
 
 @dataclass(frozen=True)
@@ -565,7 +572,17 @@ def _catalog_text(products: list[dict[str, Any]], language: str) -> str:
         if en
         else f"Productos leídos del sitio público de la tienda ({len(products)}). Puede vender más."
     )
-    return "\n".join([title, "", note, "", *(product_line(p, language) for p in products)])
+    # Con el catálogo entero de Shopify (hasta 2000, decisión 115) el documento sería enorme y sus
+    # embeddings gastarían la cuota gratis de la prueba: lleva los primeros; los demás, la
+    # búsqueda del catálogo (que siempre ve todos).
+    shown = products[:CATALOG_DOC_PRODUCTS]
+    if len(shown) < len(products):
+        note += (
+            f" This list shows {len(shown)}; the catalog search sees all of them."
+            if en
+            else f" Esta lista muestra {len(shown)}; la búsqueda del catálogo los ve a todos."
+        )
+    return "\n".join([title, "", note, "", *(product_line(p, language) for p in shown)])
 
 
 def suggestions_for(
@@ -836,7 +853,7 @@ def sample_orders(
     ]
 
 
-_DEMO_SKU = re.compile(r"^DEMO-P(\d{3})-")
+_DEMO_SKU = re.compile(r"^DEMO-P(\d{3,4})-")  # P001…P2000 (decisión 115)
 PURCHASE_NOTE = {
     "en": "This opens your real store's checkout. In your pilot, every sale the agent starts is "
     "tracked in your dashboard.",
@@ -910,6 +927,7 @@ class _Sandbox(TestClient):
     trial_products = 0
     products: list[dict[str, Any]] = []
     loading = False  # el catálogo se sigue leyendo en segundo plano
+    complete = False  # se leyó el catálogo entero (decisión 115)
 
     # El cliente de Starlette puede venir con su propio httpx (httpx2): tipos genéricos.
     def send(self, request: Any, **kwargs: Any) -> Any:
@@ -936,7 +954,7 @@ class _Sandbox(TestClient):
             max_price=max_price,
             sort=sort if sort in shop.SORTS else "relevance",
         )
-        if not order and self.loading:
+        if not order and self.loading and not self.complete:  # entero: solo faltan páginas
             # El catálogo se sigue leyendo (decisión 109): que no parezca que no existe.
             data = {
                 "products": [],
@@ -968,13 +986,24 @@ class _Sandbox(TestClient):
         }
         if applied:
             data["filters"] = applied
+        if sort in ("price_asc", "price_desc"):
+            # "El más barato" solo con el catálogo entero (decisión 115).
+            data["catalog_complete"] = self.complete
+            data["order_note"] = (
+                f"The whole catalog was read ({len(self.products)} products): this order covers "
+                "everything the store sells."
+                if self.complete
+                else f"Only {len(self.products)} products were read from the store: never say "
+                "the cheapest or the most expensive of the store; say 'among the products I have "
+                "loaded'."
+            )
         if total > SEARCH_RESULTS:
             data["total_matches"] = total
             data["note"] = (
                 f"Showing the {SEARCH_RESULTS} best matches of {total}. The store has more "
                 "products: search with more specific words, max_price or sort to see others."
             )
-        if len(self.products) < THIN_CATALOG:
+        if len(self.products) < THIN_CATALOG and not self.complete:
             data["catalog_note"] = (
                 f"Only {len(self.products)} products were read from the store's site: the store "
                 "may sell more. Say so if the shopper asks for something that isn't here."
@@ -1002,6 +1031,7 @@ def sandbox(conn: psycopg.Connection, tenant_id: uuid.UUID) -> TestClient:
     cached = _SANDBOXES.get(tenant_id)
     if isinstance(cached, _Sandbox) and cached.trial_products == len(products):
         cached.loading = trial.indexing
+        cached.complete = trial.complete
         return cached
     api = northwind.api_module()
     public = (os.environ.get("PUBLIC_BASE_URL") or "http://localhost:8000").rstrip("/")
@@ -1026,6 +1056,7 @@ def sandbox(conn: psycopg.Connection, tenant_id: uuid.UUID) -> TestClient:
     client.trial_products = len(products)
     client.products = products
     client.loading = trial.indexing
+    client.complete = trial.complete
     _SANDBOXES[tenant_id] = client
     return client
 

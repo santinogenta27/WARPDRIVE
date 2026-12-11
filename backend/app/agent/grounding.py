@@ -44,6 +44,32 @@ def _numbers(text: str, language: str = "es") -> list[str]:
     return _NUMBER.findall(joined)
 
 
+# Un número tal como está escrito: "287.60", "2,142", "35.000", "1.250,50".
+_WRITTEN = re.compile(r"\d[\d.,]*\d|\d")
+_ES_DECIMAL = re.compile(r"^\d{1,3}(?:\.\d{3})*,\d{1,2}$")
+
+
+def _unsupported(text: str, known: set[str], language: str) -> list[str]:
+    """Los números de `text` que no están en `known`. Cada número escrito se lee como lo escribe
+    el idioma de la respuesta y, si así no tiene respaldo, como el otro (decisión 115): una
+    respuesta en castellano de una tienda en dólares escribe "$287.60" y no son 287 y 60."""
+    other = "en" if language != "en" else "es"
+    missing: list[str] = []
+    for token in _WRITTEN.findall(text):
+        own = _numbers(token, language)
+        if all(_plain(n) in known for n in own):
+            continue
+        if all(_plain(n) in known for n in _numbers(token, other)):
+            continue
+        # "1.653,75": miles con punto y decimales con coma, como lo escribe el castellano.
+        if _ES_DECIMAL.match(token):
+            value = _decimal(token.replace(".", "").replace(",", "."))
+            if _plain(value) in known:
+                continue
+        missing.extend(n for n in own if _plain(n) not in known)
+    return missing
+
+
 _MONTHS = {
     name: number
     for number, names in enumerate(
@@ -170,8 +196,7 @@ def check_grounding(
     checked = _to_24h(_LIST_MARKER.sub("", message))
     if "24" in known and _EVERY_DAY.search(sources_text):
         checked = _ALWAYS.sub("24", checked)
-    numbers = _numbers(_ON_THE_HOUR.sub(r"\1", checked), language)
-    unsupported = sorted({n for n in numbers if _plain(n) not in known})
+    unsupported = sorted(set(_unsupported(_ON_THE_HOUR.sub(r"\1", checked), known, language)))
     if unsupported:
         return GroundingVerdict(False, f"datos sin respaldo en las fuentes: {unsupported}", NUMBER)
     dates = _written_dates(message) - _evidence_dates(sources_text)
@@ -220,8 +245,9 @@ def check_sales(
     known = {
         _plain(n) for n in [*_NUMBER.findall(allowed), *_numbers(allowed), *_numbers(allowed, "en")]
     }
-    amounts = [n for token in _MONEY.findall(message) for n in _numbers(token, language)]
-    unsupported = sorted({n for n in amounts if _plain(n) not in known})
+    unsupported = sorted(
+        {n for token in _MONEY.findall(message) for n in _unsupported(token, known, language)}
+    )
     if unsupported:
         return GroundingVerdict(
             False, f"precio sin respaldo en una herramienta: {unsupported}", PRICE
