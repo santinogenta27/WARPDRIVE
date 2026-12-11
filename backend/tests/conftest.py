@@ -20,6 +20,9 @@ def encryption_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ENCRYPTION_KEY", "s3gMcV8bfYlqsO1y1V2N2rU0n-c4Wcq1xYQq0p6CwVU=")
     # El worker del onboarding que vive en la API no arranca en los tests.
     monkeypatch.setenv("ONBOARDING_WORKER", "off")
+    # El chat de la prueba no llama a Groq de verdad con la clave del .env local: los tests
+    # que lo prueban la definen (decisión 114). Vacía, el .env no la vuelve a cargar.
+    monkeypatch.setenv("TRIAL_GROQ_API_KEY", "")
 
 
 @pytest.fixture(autouse=True)

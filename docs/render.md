@@ -191,6 +191,7 @@ Cada secreto se cambia en Render → servicio → **Environment** → editar →
 | `GROQ_API_KEY` | console.groq.com → **API Keys** → crear una nueva → borrar la vieja | Ninguno, si cargás la nueva antes de borrar la vieja. |
 | `GEMINI_API_KEY` | aistudio.google.com → **API keys** | Igual que Groq. |
 | `TRIAL_GEMINI_API_KEY` (la de la prueba gratis) | aistudio.google.com → **API keys**, en otro proyecto | Igual que Groq. Mientras falte, el chat de la prueba muestra que la demo está ocupada; no usa las claves de la plataforma. |
+| `TRIAL_GROQ_API_KEY` (el chat de la prueba gratis) | console.groq.com → **API Keys**, en otra cuenta que la de la plataforma | Igual que Groq. Sin ella, el chat de la prueba va solo con Gemini (decisión 114). `TRIAL_GROQ_MODEL` cambia el modelo (por defecto `openai/gpt-oss-20b`). |
 | `ANTHROPIC_API_KEY`, `VOYAGE_API_KEY` | console.anthropic.com y dash.voyageai.com | Igual que Groq. |
 | `RESEND_API_KEY` | resend.com → **API Keys** | Igual que Groq. |
 | `WHATSAPP_APP_SECRET` | Meta → tu app → **Configuración → Básica → Restablecer clave secreta** | Los webhooks firmados con la vieja se rechazan: cambiala en Render en el mismo momento. |

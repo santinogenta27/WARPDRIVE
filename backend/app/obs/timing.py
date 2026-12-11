@@ -9,8 +9,9 @@ Un `Timer` por turno del agente reparte el tiempo en cuatro pasos:
 
 Para la demo en inglés (decisión 044) se suman tres pasos:
 
-- `espera`: la espera por el límite de tokens por minuto del modelo (Groq gratis), dentro de una
-  llamada al modelo pero contada aparte: no es tiempo de generación;
+- `espera`: la espera por el límite de tokens por minuto del modelo (Groq gratis) o la pausa entre
+  llamadas de Gemini (`GEMINI_MIN_INTERVAL`), dentro de una llamada al modelo pero contada
+  aparte: no es tiempo de generación;
 - `verificaciones`: los controles de la respuesta en código (fundamento, conducta, formato);
 - `email`: el envío del código de verificación.
 
@@ -141,6 +142,12 @@ class Timer:
                     if record["start_ns"] <= w["start_ns"] and w["end_ns"] <= record["end_ns"]
                 ]
                 step["espera_ms"] = round(sum(w["end_ns"] - w["start_ns"] for w in inside) / 1e6)
+                # Qué modelo respondió y de quién fue la espera (Groq, Gemini): con un respaldo
+                # entre proveedores (decisión 114) no siempre es el que se pidió.
+                if attrs.get("llm.model"):
+                    step["modelo"] = str(attrs["llm.model"])
+                if inside:
+                    step["espera_de"] = str(inside[0]["name"])
             found.append(step)
         return found
 
@@ -197,8 +204,11 @@ def describe(summary: Mapping[str, Any]) -> str:
         parts = []
         for step in (s for s in steps if s["paso"] == kind):
             text = f"{step['nombre']} {_seconds(step['ms'])}"
+            if step.get("modelo"):
+                text += f" [{step['modelo']}]"
             if step.get("espera_ms"):
-                text += f" (espera de Groq {_seconds(step['espera_ms'])})"
+                who = step.get("espera_de") or "Groq"
+                text += f" (espera de {who} {_seconds(step['espera_ms'])})"
             parts.append(text)
         return f": {', '.join(parts)}" if parts else ""
 
@@ -208,7 +218,7 @@ def describe(summary: Mapping[str, Any]) -> str:
         f"modelo {_seconds(summary.get('modelo_ms'))}{detail(MODEL)}",
     ]
     if summary.get("espera_ms"):
-        pieces.append(f"espera de Groq {_seconds(summary.get('espera_ms'))}")
+        pieces.append(f"esperas {_seconds(summary.get('espera_ms'))}")
     pieces += [
         f"búsqueda {_seconds(summary.get('busqueda_ms'))}",
         f"herramientas {_seconds(summary.get('herramientas_ms'))}{detail(TOOLS)}",
