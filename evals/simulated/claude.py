@@ -174,6 +174,11 @@ class SimulatedClaude:
                 self.mode == "promete_aviso" and not corrected
             ):
                 text = f"{text} Te avisamos por acá cuando salga."
+            # Anuncia una derivación sin derivar (decisión 116), como hizo el modelo real.
+            if self.mode == "anuncia_derivacion_siempre" or (
+                self.mode == "anuncia_derivacion" and not corrected
+            ):
+                text = f"{text} Voy a derivar tu consulta a una persona del equipo."
             data = {"mensaje": text, "fuentes": sources or [], "factual": factual}
             loose = _loose_text(self.mode, data, corrected)
             if loose is not None:

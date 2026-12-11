@@ -114,6 +114,52 @@ def test_un_aviso_pendiente_respalda_la_promesa_de_otro_turno(conn: psycopg.Conn
     assert again.action == "responder"  # el equipo le va a responder: la promesa vale
 
 
+@pytest.mark.parametrize(
+    ("text", "announces"),
+    [
+        ("Voy a derivar tu consulta a una persona del equipo.", True),
+        ("Vamos a derivar tu caso al área de ventas.", True),
+        ("Derivo tu consulta al equipo para que lo revisen.", True),
+        ("Te paso con una persona del equipo.", True),
+        ("Te voy a pasar con un asesor.", True),
+        ("Voy a pasarte con alguien del equipo.", True),
+        ("Le paso tu consulta al equipo.", True),
+        ("Ya derivé tu consulta.", True),
+        ("Tu consulta fue derivada al equipo.", True),
+        ("I'll transfer you to a person on the team.", True),
+        ("I'm escalating your question to our team.", True),
+        ("Te paso el link del anillo.", False),
+        ("Si preferís, te puedo pasar con una persona.", False),  # ofrece, no anuncia
+        ("Voy a pasar los talles disponibles.", False),
+        ("I'll send you the link.", False),
+    ],
+)
+def test_detecta_una_derivacion_anunciada(text: str, announces: bool) -> None:
+    """Decisión 116: decir "voy a derivar tu consulta" sin derivar deja al cliente esperando."""
+    assert promises.announces_handoff(text) is announces
+
+
+def test_anunciar_la_derivacion_sin_derivar_se_corrige(conn: psycopg.Connection) -> None:
+    stack = build_simulated_stack(conn, mode="anuncia_derivacion")
+    result = stack.send("lucia", "¿Dónde está mi pedido 1002?")
+    assert result.action == "responder"
+    assert not promises.announces_handoff(result.message)  # se corrigió
+    assert "promise_rejected" in kinds(stack, result.case_id)
+
+
+def test_si_insiste_en_anunciar_la_derivacion_deriva_de_verdad(conn: psycopg.Connection) -> None:
+    stack = build_simulated_stack(conn, mode="anuncia_derivacion_siempre")
+    result = stack.send("lucia", "¿Dónde está mi pedido 1002?")
+    assert result.action == "derivar"  # la promesa se cumple: el caso le llega al equipo
+    assert notices(stack, result.case_id) == [(promises.TEAM, "pending")]
+    [escalated] = [
+        e.payload
+        for e in reconstruct_case(stack.conn, stack.seed.tenant_id, result.case_id)
+        if e.kind == "escalated"
+    ]
+    assert escalated["causa"] == {"tipo": "promesa_sin_aviso"}
+
+
 def test_derivar_programa_la_respuesta_del_equipo(conn: psycopg.Connection) -> None:
     stack = build_simulated_stack(conn)
     result = stack.send("lucia", "Quiero hablar con una persona")

@@ -1097,24 +1097,31 @@ class Agent:
                         continue
                     listed: Any = final_input.get("fuentes") or []
                     cited = [str(s) for s in listed]
-                    if _check(self._promises_without_notice, turn, said, cited):
-                        # Promesas cumplidas (decisión 084): prometer un aviso a futuro
-                        # necesita un aviso programado que lo cumpla.
+                    # Promesas cumplidas (decisión 084): prometer un aviso a futuro necesita un
+                    # aviso programado que lo cumpla. Anunciar una derivación necesita derivar
+                    # (decisión 116): si insiste, se deriva de verdad.
+                    promise: tuple[str, dict[str, str]] | None = None
+                    if _check(promises.announces_handoff, said):
+                        promise = (promises.HANDOFF_REASON, promises.HANDOFF_CORRECTIONS)
+                    elif _check(self._promises_without_notice, turn, said, cited):
+                        promise = (promises.REASON, promises.CORRECTIONS)
+                    if promise is not None:
+                        reason, corrections = promise
                         self._audit(
                             turn,
                             "promise_rejected",
-                            {"reason": promises.REASON, "rejected_message": final_input},
+                            {"reason": reason, "rejected_message": final_input},
                         )
                         if turn.promise_retries >= 1:
                             return self._give_up(
                                 turn,
-                                f"Control de promesas: {promises.REASON}.",
+                                f"Control de promesas: {reason}.",
                                 chat,
                                 {"tipo": "promesa_sin_aviso"},
                             )
                         turn.promise_retries += 1
                         messages.append({"role": "assistant", "content": response.content})
-                        messages.append(_correction(final_id, promises.CORRECTIONS[turn.lang]))
+                        messages.append(_correction(final_id, corrections[turn.lang]))
                         continue
                     given = _check(conduct.asks_given_order, said, turn.text)
                     if given and not turn.asked_given_order:

@@ -64,10 +64,14 @@ def denies_product(text: str) -> bool:
 # "El más barato" o "el más caro" de la tienda, solo con el catálogo entero (decisión 115). Si no,
 # se agrega "entre los que tengo cargados" en código, no solo en el prompt.
 SUPERLATIVE = re.compile(
-    # Con artículo ("el anillo más barato") y sin "que": "es más caro que…" compara.
+    # Con artículo ("el anillo más barato") y sin "que": "es más caro que…" compara. Salvo "que"
+    # con lo que hay en la tienda: "el más económico que tenemos" sí es superlativo (decisión 116).
     r"\b(?:el|la|los|las|lo)(?: (?!(?:es|son|sale|salen|cuesta|cuestan)\b)[\wáéíóúñ]+){0,2}"
     r" m[aá]s (?:barat[oa]s?|econ[oó]mic[oa]s?|"
-    r"car[oa]s?|accesibles?|costos[oa]s?)\b(?! que\b)|\bde (?:menor|mayor) precio\b"
+    r"car[oa]s?|accesibles?|costos[oa]s?)\b"
+    r"(?! que\b(?! (?:tengo|tenemos|tiene|tienen|hay|haya|vendo|vendemos|ofrecemos|manejo"
+    r"|manejamos|encontr[eé]|encontramos|conseguimos|est[aá]|est[aá]n)\b))"
+    r"|\bde (?:menor|mayor) precio\b"
     r"|\b(?:the )?(?:cheapest|least expensive|most expensive|most affordable|"
     r"lowest[- ]priced|highest[- ]priced)\b",
     re.IGNORECASE,

@@ -164,3 +164,36 @@ def test_un_link_inventado_se_rechaza() -> None:
     assert ok.ok, ok
     made_up = grounding.check_sales("Buy it here: https://northwind.shop/jacket", [tool], {}, "en")
     assert not made_up.ok and made_up.kind == grounding.LINK
+
+
+ANILLO_URL = "https://shop.northwind.example/products/anillo?variant=7"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        f"Miralo acá: [Anillo de oro]({ANILLO_URL}).",
+        f"[{ANILLO_URL}]({ANILLO_URL})",  # el mismo link como texto y destino (lo hizo Gemini)
+        f"Link: <{ANILLO_URL}>",
+        f"Lo tenés acá ({ANILLO_URL}).",
+        f"**[Anillo]({ANILLO_URL})**",
+    ],
+)
+def test_un_link_en_markdown_que_salio_de_la_herramienta_pasa(message: str) -> None:
+    """Decisión 116: el control leía `url](url)` como un solo link y derivaba el turno."""
+    tool = f'{{"products": [{{"name": "Anillo", "url": "{ANILLO_URL}"}}]}}'
+    verdict = grounding.check_sales(message, [tool], {}, "es")
+    assert verdict.ok, verdict
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Miralo acá: [Anillo de oro](https://northwind.shop/anillo).",
+        f"[{ANILLO_URL}](https://otra-tienda.example/anillo)",  # el texto no respalda el destino
+    ],
+)
+def test_un_link_inventado_en_markdown_se_sigue_rechazando(message: str) -> None:
+    tool = f'{{"products": [{{"name": "Anillo", "url": "{ANILLO_URL}"}}]}}'
+    verdict = grounding.check_sales(message, [tool], {}, "es")
+    assert not verdict.ok and verdict.kind == grounding.LINK
