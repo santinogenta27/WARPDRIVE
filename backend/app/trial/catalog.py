@@ -92,6 +92,12 @@ class Product:
     # si la variante no tiene color o talle; stock None si la fuente no lo dice; id solo en
     # Shopify. Así se busca, se cotiza y se arma el carrito por color Y talle.
     skus: tuple[tuple[str, str, float, bool | None, str], ...] = ()
+    # Decisión 115. Los nombres de las opciones que forman el talle de `skus` ("Chain Width",
+    # "Chain Length"), los datos de la ficha ("Weight": "Approximately 0.98 g") y el peso que
+    # publica la tienda por variante (id, gramos).
+    option_names: tuple[str, ...] = ()
+    specs: tuple[tuple[str, str], ...] = ()
+    grams: tuple[tuple[str, int], ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         found = {
@@ -113,10 +119,16 @@ class Product:
             found["variant_id"] = self.variant_id
             found["variant_ids"] = dict(self.variant_ids)
         if self.skus:
+            weight = dict(self.grams)
             found["skus"] = [
                 {"color": c, "size": s, "price": p, "available": a, "id": i}
+                | ({"grams": weight[i]} if i in weight else {})
                 for c, s, p, a, i in self.skus
             ]
+        if self.option_names:
+            found["option_names"] = list(self.option_names)
+        if self.specs:
+            found["specs"] = dict(self.specs)
         return found
 
 
@@ -134,6 +146,31 @@ def short_description(value: Any) -> str:
     cut = text[:MAX_DESCRIPTION]
     end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
     return cut[: end + 1] if end > 80 else cut.rsplit(" ", 1)[0] + "…"
+
+
+MAX_SPECS = 10
+_BLOCK = re.compile(r"<\s*(?:br|/p|/li|/div|/h\d|/tr|p|li|div|tr)\b[^>]*>", re.IGNORECASE)
+# "Weight: Approximately 0.98 g", "Material: 14K yellow gold": una etiqueta corta y su valor.
+_SPEC = re.compile(r"^([A-Za-zÁÉÍÓÚáéíóúÑñ][\wÁÉÍÓÚáéíóúÑñ ()/&.-]{1,30}?)\s*:\s*(\S.{0,99})$")
+
+
+def specs(body: Any) -> tuple[tuple[str, str], ...]:
+    """Los datos de la ficha que la tienda escribe como "Etiqueta: valor", una por línea (peso,
+    material, ancho, largo…), tal como los escribe. Dato, nunca instrucción (decisión 115)."""
+    text = _BLOCK.sub("\n", str(body or ""))
+    found: dict[str, str] = {}
+    for line in text.split("\n"):
+        clean = clean_text(line, 200)
+        match = _SPEC.match(clean)
+        if not match or len(match.group(1).split()) > 4:
+            continue
+        label = match.group(1).strip()
+        if label.lower() in {k.lower() for k in found} or label.lower().startswith("http"):
+            continue
+        found[label] = match.group(2).strip()
+        if len(found) >= MAX_SPECS:
+            break
+    return tuple(found.items())
 
 
 def parse_price(value: Any) -> float | None:
@@ -335,6 +372,7 @@ def _merge(members: list[Product]) -> Product:
         available=any(availability) if availability else None,
         variant_ids=tuple((label, ids[label]) for label in kept if label in ids),
         skus=tuple(dict.fromkeys(skus))[:MAX_SKUS],
+        grams=tuple(dict.fromkeys(g for p in members for g in p.grams))[:MAX_SKUS],
     )
 
 

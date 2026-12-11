@@ -137,6 +137,7 @@ Qué tener en cuenta:
   - `WEB_CHAT_DAILY_LIMIT`: mensajes en total en 24 h. Por defecto, 300. Cuida la cuota diaria gratuita de Gemini.
   - `WEB_CHAT_CLIENT_IP`: de dónde sale la IP del visitante. Por defecto, `x-forwarded-for:first`. Ver "IP del visitante".
   - Si Groq se queda sin cuota diaria, responde Gemini. Si también Gemini se queda sin cuota, el chat responde "Tuvimos un problema para responderte" y no descuenta el mensaje.
+  - `TRIAL_SHOPIFY_MAX_PRODUCTS`: cuántos productos lee la prueba gratis de una tienda Shopify. Por defecto, 2000 (decisión 115). Las demás plataformas siguen en 150.
 
 ## IP del visitante
 

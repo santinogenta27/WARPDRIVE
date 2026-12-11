@@ -640,6 +640,7 @@ def _build(
         deadline=started + CATALOG_SECONDS,
         robots=robots,
         pace=pace,
+        shopify_limit=sources.shopify_max_products(),  # decisión 115
     )
     pages: list[Page] = []
     crawler: Crawler | None = None
@@ -766,6 +767,8 @@ def _build(
         "source": source,
         "by_source": _by_source(items),
         "found": len(items),
+        # El catálogo entero (decisión 115): solo así el agente dice "el más barato".
+        "complete": bool(found.complete and source == found.source and not pending),
         "discarded": discarded,
         "pending": len(pending),
         "policies": state.policies,
@@ -1099,6 +1102,7 @@ def operator_report(trial: service.Trial, link: str | None) -> tuple[str, str]:
         f"- Productos por fuente: {_counts(quality.get('by_source') or {})}",
         f"- Productos descartados: {_counts(quality.get('discarded') or {})}",
         f"- Productos pendientes (segundo plano): {quality.get('pending', 0)}",
+        f"- Catálogo completo: {'sí' if quality.get('complete') else 'no'}",
         f"- Políticas encontradas: {', '.join(quality.get('policies') or []) or 'ninguna'}",
         f"- Páginas leídas: {quality.get('pages', progress.get('pages', 0))}",
         f"- Llamadas al modelo: {quality.get('llm_calls', 0)}"
