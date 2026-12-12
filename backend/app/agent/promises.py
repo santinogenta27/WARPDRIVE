@@ -74,6 +74,76 @@ _PROMISE_EN = re.compile(
 )
 
 
+# Anunciar una derivación ("voy a derivar tu consulta", "te paso con una persona") con `responder`
+# deja al cliente esperando a alguien que nunca llega: la derivación solo la hace `derivar`
+# (decisión 116). Ofrecerla ("si querés, te puedo pasar con una persona") no es anunciarla.
+HANDOFF_REASON = "anuncia una derivación a una persona sin derivar el caso"
+HANDOFF_CORRECTIONS = {
+    "es": (
+        "Respuesta rechazada: dice que pasa la consulta a una persona, pero respondiste sin "
+        "derivar, así que nadie la va a recibir. Si hace falta una persona, usá la herramienta "
+        "`derivar`. Si no, respondé lo que sabés sin anunciar una derivación."
+    ),
+    "en": (
+        "Answer rejected: it says the question goes to a person, but you answered without "
+        "handing off, so nobody will get it. If a person is needed, use the `derivar` tool. "
+        "Otherwise, answer what you know without announcing a handoff."
+    ),
+}
+_PERSON = (
+    r"(?:(?:un[ao]?|el|la|alguien|nuestr[ao]s?)\s+)?(?:del\s+)?(?:persona|humano|asesor[ao]?"
+    r"|agente|equipo|vendedor[ao]?|operador[ao]?|representante|compa[ñn]er[ao]|alguien)\b"
+)
+_TOPIC = r"(?:tu|su|la|esta|el|este)\s+(?:consulta|caso|pedido|reclamo|mensaje|pregunta)\b"
+_HANDOFF_ES = re.compile(
+    r"(?i)\b(?:voy|vamos)\s+a\s+(?:derivar|escalar)\b"
+    rf"|\b(?:derivo|derivamos|derivar[eé]|derivaremos|deriv[eé]|escalo|escalamos)\s+{_TOPIC}"
+    r"|\b(?:paso|pasamos|pasar[eé]|pasaremos|transfiero|transferimos|reenv[ií]o)\s+"
+    r"(?:tu|su|la|esta)\s+consulta\b"
+    r"|\b(?:tu|su|la)\s+consulta\s+(?:ya\s+)?(?:fue|qued[oó]|est[aá])\s+derivada\b"
+    r"|\b(?:te|le|les)\s+(?:(?:voy|vamos)\s+a\s+)?(?:paso|pasamos|pasar|comunico|comunicamos"
+    rf"|comunicar|transfiero|transferimos|transferir|derivo|derivamos|derivar)\s+con\s+{_PERSON}"
+    r"|\b(?:voy|vamos)\s+a\s+(?:pasar|comunicar|transferir|derivar)(?:te|le|lo|la|les)\s+con\s+"
+    rf"{_PERSON}"
+)
+_WILL = r"(?:'ll|\s+will|'m\s+going\s+to|\s+am\s+going\s+to|'re\s+going\s+to|\s+are\s+going\s+to)"
+_HANDOFF_EN = re.compile(
+    rf"(?i)\b(?:i|we){_WILL}\s+(?:transfer|escalate|forward)\b"
+    rf"|\b(?:i|we){_WILL}\s+(?:pass|hand|connect)\s+(?:you|your\s+\w+|this|it)\s+(?:over\s+|on\s+)?"
+    r"(?:to|with)\s+(?:a|an|the|our|someone)\b"
+    r"|\b(?:i'm|i\s+am|we're|we\s+are)\s+(?:transferring|escalating|forwarding)\b"
+)
+
+
+# Lo que, antes en la misma oración, la vuelve una oferta: "si querés, te paso con una persona",
+# "¿querés que te pase…?", "if you'd like, I'll transfer you". Una pregunta ("¿te paso con…?")
+# también ofrece.
+_OFFER = re.compile(
+    r"(?i)\bsi\s+(?:quer[eé]s|quiere|quieren|prefer[ií]s|prefiere|prefieren|te\s+parece"
+    r"|le\s+parece|lo\s+necesit[aá]s|lo\s+necesita|hace\s+falta|te\s+sirve|le\s+sirve)\b"
+    r"|\bquer[eé]s\s+que\b|\bquiere\s+que\b|¿"
+    r"|\bif\s+you(?:'d)?\s+(?:like|want|prefer)\b|\bwould\s+you\s+like\b|\bdo\s+you\s+want\b"
+)
+_SENTENCE_END = re.compile(r"[.!?\n]")
+
+
+def _offered(text: str, start: int) -> bool:
+    """El anuncio que empieza en `start` está dentro de una oferta o una pregunta."""
+    sentence = max((m.end() for m in _SENTENCE_END.finditer(text, 0, start)), default=0)
+    return bool(_OFFER.search(text, sentence, start))
+
+
+def announces_handoff(text: str) -> bool:
+    """La respuesta dice que pasa el caso a una persona (en español o en inglés). Ofrecerlo no
+    cuenta: "si querés, te paso con una persona del equipo" deja decidir al cliente."""
+    text = text.replace("’", "'")
+    return any(
+        not _offered(text, m.start())
+        for pattern in (_HANDOFF_ES, _HANDOFF_EN)
+        for m in pattern.finditer(text)
+    )
+
+
 def promised(text: str) -> bool:
     """La respuesta promete avisarle al cliente más adelante (en español o en inglés)."""
     return bool(_PROMISE_ES.search(text) or _PROMISE_EN.search(text))

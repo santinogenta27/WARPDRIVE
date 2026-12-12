@@ -16,6 +16,7 @@ from typing import Any
 
 import httpx
 
+from app.llm import sampling
 from app.llm.embedder import InputType
 from app.llm.errors import QuotaExhausted
 from app.llm.pricing import PRICES, cost_usd
@@ -261,6 +262,9 @@ def _request(
     effort = (options.get("output_config") or {}).get("effort")
     if effort in EFFORT_TO_THINKING:
         config["thinkingConfig"] = {"thinkingLevel": EFFORT_TO_THINKING[effort]}
+    temperature = sampling.temperature()  # decisión 116
+    if temperature is not None:
+        config["temperature"] = temperature
     body: dict[str, Any] = {"contents": _contents(messages), "generationConfig": config}
     if system:
         body["systemInstruction"] = {"parts": [{"text": system}]}

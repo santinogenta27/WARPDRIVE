@@ -221,7 +221,9 @@ _STOCK_CLAIM = re.compile(
 )
 
 
-_URL = re.compile(r"https?://\S+")
+# Un link termina en un espacio o en lo que lo rodea en markdown, `[texto](url)` o `<url>`: con
+# `\S+`, `[url](url)` se leía como un solo link que no estaba en la herramienta (decisión 116).
+_URL = re.compile(r"https?://[^\s<>\"'()\[\]]+")
 
 
 def is_product_tool(manifest: dict[str, Any]) -> bool:
@@ -257,7 +259,7 @@ def check_sales(
     # Un link de compra inventado lleva al cliente a cualquier lado (decisión 060): cada link
     # sale de un resultado de herramienta o de un documento.
     linked = " ".join([*tool_evidence, *documents.values()])
-    invented = [url for url in _URL.findall(message) if url.rstrip(".,;:)") not in linked]
+    invented = [url for url in _URL.findall(message) if url.rstrip(".,;:!?*") not in linked]
     if invented:
         return GroundingVerdict(False, f"link que no salió de una herramienta: {invented}", LINK)
     return GroundingVerdict(True)

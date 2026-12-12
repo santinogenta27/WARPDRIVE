@@ -18,6 +18,7 @@ from typing import Any
 import httpx
 from jsonschema import Draft202012Validator
 
+from app.llm import sampling
 from app.llm.errors import QuotaExhausted
 from app.llm.pricing import PRICES
 from app.llm.types import LLMResponse, TokenUsage, ToolCall
@@ -32,6 +33,7 @@ API_URL = "https://api.groq.com/openai/v1/chat/completions"
 DEFAULT_AGENT_MODEL = "openai/gpt-oss-20b"
 DEFAULT_CLASSIFIER_MODEL = "openai/gpt-oss-20b"
 REASONING_MODELS = ("openai/gpt-oss",)  # aceptan reasoning_effort
+FIXED_TEMPERATURE_MODELS = ("gpt-5",)  # OpenAI (decisión 049): rechazan otra temperatura
 RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504}
 TOOL_CHOICES = {"auto": "auto", "any": "required", "none": "none"}
 STOP_REASONS = {
@@ -336,6 +338,9 @@ def _request(
     effort = (options.get("output_config") or {}).get("effort")
     if effort in ("low", "medium", "high") and model.startswith(REASONING_MODELS):
         body["reasoning_effort"] = effort
+    temperature = sampling.temperature()  # decisión 116; GPT-5 (OpenAI) solo acepta la de fábrica
+    if temperature is not None and not model.startswith(FIXED_TEMPERATURE_MODELS):
+        body["temperature"] = temperature
     tools = options.get("tools") or []
     if tools:
         body["tools"] = [

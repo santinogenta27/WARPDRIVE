@@ -373,9 +373,28 @@ def test_sin_el_catalogo_completo_dice_entre_los_que_tengo_cargados() -> None:
             "en",
             "The cheapest (among the ones I have loaded) one is the Heart Earrings.",
         ),
+        # Con "que" y lo que hay en la tienda también es un superlativo (decisión 116; antes se
+        # tomaba como una comparación y no se aclaraba).
+        (
+            "El más económico que tenemos es el Initial Ring.",
+            "es",
+            "El más económico (entre los que tengo cargados) que tenemos es el Initial Ring.",
+        ),
+        (
+            "La cadena más barata que hay es la Rope Chain.",
+            "es",
+            "La cadena más barata (entre los que tengo cargados) que hay es la Rope Chain.",
+        ),
+        (
+            "Lo más accesible que manejamos son los aros.",
+            "es",
+            "Lo más accesible (entre los que tengo cargados) que manejamos son los aros.",
+        ),
         # Ya lo dice, o compara (no es un superlativo): sin cambios.
         ("Entre los que tengo cargados, el más barato es X.", "es", None),
         ("La de 14K es más cara que la de 10K.", "es", None),
+        ("El oro es más caro que la plata.", "es", None),
+        ("Elegí la más barata que el resto: la de plata.", "es", None),
         ("La cadena sale USD 1,071.", "es", None),
     ],
 )

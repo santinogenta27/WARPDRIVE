@@ -157,6 +157,7 @@ def test_traduce_herramientas_y_respuesta_al_formato_del_agente() -> None:
     assert body["generationConfig"] == {
         "maxOutputTokens": 4096,
         "thinkingConfig": {"thinkingLevel": "LOW"},
+        "temperature": 0.2,  # decisión 116
     }
 
     assert response.stop_reason == "tool_use"
