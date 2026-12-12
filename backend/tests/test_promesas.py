@@ -130,6 +130,15 @@ def test_un_aviso_pendiente_respalda_la_promesa_de_otro_turno(conn: psycopg.Conn
         ("I'm escalating your question to our team.", True),
         ("Te paso el link del anillo.", False),
         ("Si preferís, te puedo pasar con una persona.", False),  # ofrece, no anuncia
+        # La frase del caso 04 de los evals (CI del PR #98): es una oferta, no un anuncio.
+        ("Si querés, te paso con una persona del equipo para ver...", False),
+        ("Si preferís, te paso con un asesor.", False),
+        ("¿Querés que te pase con una persona del equipo?", False),
+        ("¿Te paso con una persona del equipo?", False),
+        ("If you'd like, I'll transfer you to a person on the team.", False),
+        # La oferta de otra oración no salva el anuncio.
+        ("Si querés, mirá el link. Te paso con una persona del equipo.", True),
+        ("Ya derivé tu consulta, ¿algo más?", True),
         ("Voy a pasar los talles disponibles.", False),
         ("I'll send you the link.", False),
     ],

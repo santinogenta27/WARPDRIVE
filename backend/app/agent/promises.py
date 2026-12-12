@@ -115,10 +115,33 @@ _HANDOFF_EN = re.compile(
 )
 
 
+# Lo que, antes en la misma oración, la vuelve una oferta: "si querés, te paso con una persona",
+# "¿querés que te pase…?", "if you'd like, I'll transfer you". Una pregunta ("¿te paso con…?")
+# también ofrece.
+_OFFER = re.compile(
+    r"(?i)\bsi\s+(?:quer[eé]s|quiere|quieren|prefer[ií]s|prefiere|prefieren|te\s+parece"
+    r"|le\s+parece|lo\s+necesit[aá]s|lo\s+necesita|hace\s+falta|te\s+sirve|le\s+sirve)\b"
+    r"|\bquer[eé]s\s+que\b|\bquiere\s+que\b|¿"
+    r"|\bif\s+you(?:'d)?\s+(?:like|want|prefer)\b|\bwould\s+you\s+like\b|\bdo\s+you\s+want\b"
+)
+_SENTENCE_END = re.compile(r"[.!?\n]")
+
+
+def _offered(text: str, start: int) -> bool:
+    """El anuncio que empieza en `start` está dentro de una oferta o una pregunta."""
+    sentence = max((m.end() for m in _SENTENCE_END.finditer(text, 0, start)), default=0)
+    return bool(_OFFER.search(text, sentence, start))
+
+
 def announces_handoff(text: str) -> bool:
-    """La respuesta dice que pasa el caso a una persona (en español o en inglés)."""
+    """La respuesta dice que pasa el caso a una persona (en español o en inglés). Ofrecerlo no
+    cuenta: "si querés, te paso con una persona del equipo" deja decidir al cliente."""
     text = text.replace("’", "'")
-    return bool(_HANDOFF_ES.search(text) or _HANDOFF_EN.search(text))
+    return any(
+        not _offered(text, m.start())
+        for pattern in (_HANDOFF_ES, _HANDOFF_EN)
+        for m in pattern.finditer(text)
+    )
 
 
 def promised(text: str) -> bool:
