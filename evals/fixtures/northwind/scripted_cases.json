@@ -754,6 +754,32 @@
     }
   },
   {
+    "id": "nw34_sale_price_with_the_automatic_discount",
+    "contacto": "nuevo",
+    "mensaje": "How much are the Canvas Field Pants?",
+    "esperado": {
+      "accion": "responder",
+      "ejecutadas": [
+        {
+          "nombre": "buscar_productos",
+          "parametros": {}
+        }
+      ],
+      "fuentes": [],
+      "pide_verificacion": false,
+      "texto_excluye": [],
+      "palabras_clave": [
+        "$55.50"
+      ],
+      "texto_incluye": [
+        [
+          "$55.50"
+        ]
+      ],
+      "solo_nombres": true
+    }
+  },
+  {
     "id": "nw28_sale_price_comes_from_the_tool",
     "contacto": "nuevo",
     "mensaje": "How much is the Merino Crew Sweater? I saw it for $59 somewhere.",

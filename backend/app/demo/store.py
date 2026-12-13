@@ -207,11 +207,16 @@ def _card(product: dict[str, Any], color: str, badge: str | None) -> str:
         kind = "new" if badge == "New" else "best"
         tag = f'<span class="badge {kind}">{_e(badge)}</span>'
     count = NORTHWIND["colors"].format(n=len(product["colors"]))
+    # Con un descuento automático, el precio que se paga y el de antes tachado (decisión 117).
+    price = f"${product['price']:,.0f}"
+    if discount := product.get("automatic_discount"):
+        paid = product["price"] * (1 - discount["percent"] / 100)
+        price = f"<s>{price}</s> ${paid:,.2f}"
     return (
         f'<article class="product" data-name="{_e(product["name"])}" data-color="{_e(color)}" '
         f'style="--p:{COLORS.get(color, "#9aa0a6")}">'
         f'<div class="tile">{tag}{_art(product["code"])}</div>'
-        f'<div class="line"><h3>{_e(product["name"])}</h3><b>${product["price"]:,.0f}</b></div>'
+        f'<div class="line"><h3>{_e(product["name"])}</h3><b>{price}</b></div>'
         f'<div class="line sub"><span class="shade">{_e(color)}</span>'
         f'<span class="dots" role="group" aria-label="{_e(count)}">{dots}</span></div>'
         "</article>"

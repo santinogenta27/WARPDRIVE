@@ -174,7 +174,8 @@ def test_todo_va_por_graphql_y_nada_por_rest() -> None:
     runtime.call("GET", "/orders/{order_id}", {"order_id": "1001"})
     runtime.call("GET", "/products", {"query": "campera"})
     # La tienda falsa falla con cualquier ruta que no sea /admin/api/2026-10/graphql.json.
-    assert store.operations() == ["Clientes", "Pedido", "Productos"]
+    # Los productos van con los descuentos automáticos (decisión 117).
+    assert store.operations() == ["Clientes", "Pedido", "Descuentos", "Productos"]
 
 
 def test_errores_claros_de_token_vencido_y_permiso_faltante() -> None:

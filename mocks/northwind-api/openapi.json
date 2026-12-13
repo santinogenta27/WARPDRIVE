@@ -250,7 +250,9 @@
           "size": {"type": "string"},
           "color": {"type": "string"},
           "stock": {"type": ["integer", "null"], "minimum": 0, "description": "Units in stock now; 0 is out of stock and null means the store doesn't track stock (always available)"},
-          "price": {"type": "number", "minimum": 0, "description": "Only when this variant costs something different from the product"}
+          "price": {"type": "number", "minimum": 0, "description": "What the customer pays for this variant (with the store's automatic discount)"},
+          "list_price": {"type": "number", "minimum": 0, "description": "The price before the store's automatic discount, only when there is one"},
+          "compare_at": {"type": "number", "minimum": 0, "description": "The store's compare-at (crossed-out) price, only when it's higher than price"}
         },
         "required": ["sku", "size", "color", "stock"],
         "additionalProperties": false
@@ -262,7 +264,11 @@
           "name": {"type": "string"},
           "category": {"type": "string"},
           "description": {"type": "string"},
-          "price": {"type": "number", "minimum": 0},
+          "price": {"type": "number", "minimum": 0, "description": "What the customer pays (with the store's automatic discount)"},
+          "list_price": {"type": "number", "minimum": 0, "description": "The price before the store's automatic discount, only when there is one"},
+          "compare_at": {"type": "number", "minimum": 0, "description": "The store's compare-at (crossed-out) price, only when it's higher than price"},
+          "discount": {"type": "string", "description": "The store's automatic discount applied to price"},
+          "price_note": {"type": "string", "description": "A discount may apply at checkout that isn't in price: say the final price may be lower"},
           "currency": {"type": "string"},
           "in_stock": {"type": "boolean"},
           "variants": {"type": "array", "items": {"$ref": "#/components/schemas/Variant"}}

@@ -60,7 +60,9 @@ def _shopify() -> httpx.MockTransport:
 
     def handler(request: httpx.Request) -> httpx.Response:
         response = store.handle(request)
-        assert store.operations()[-1] == "Productos", "el link de compra no crea nada en Shopify"
+        # Solo lecturas: los descuentos automáticos (decisión 117) y los productos.
+        reads = {"Descuentos", "Productos"}
+        assert store.operations()[-1] in reads, "el link de compra no crea nada en Shopify"
         return response
 
     return httpx.MockTransport(handler)

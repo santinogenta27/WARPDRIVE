@@ -112,16 +112,24 @@ def product_view(product: dict[str, Any]) -> dict[str, Any]:
         for color in product["colors"]
         for size in product["sizes"]
     ]
+    # Un descuento automático de la tienda (decisión 117): el precio es el que se paga y el de
+    # antes va en `list_price`, como lo devuelve el conector de Shopify.
+    discount = product.get("automatic_discount")
+    price = product["price"]
+    if discount:
+        price = round(price * (1 - discount["percent"] / 100), 2)
     view = {
         "code": product["code"],
         "name": product["name"],
         "category": product["category"],
         "description": product["description"],
-        "price": product["price"],
+        "price": price,
         "currency": product.get("currency", "USD"),
         "in_stock": any(v["stock"] > 0 for v in variants),
         "variants": variants,
     }
+    if discount:
+        view.update(list_price=product["price"], discount=discount["title"])
     view.update({k: product[k] for k in ("image", "url") if product.get(k)})
     return view
 

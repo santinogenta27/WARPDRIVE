@@ -20,6 +20,8 @@ import re
 import unicodedata
 from typing import Any
 
+from app.trial.catalog import LIST_PRICE
+
 SEARCH_RESULTS = 8  # productos por búsqueda
 SHOWN_VARIANTS = 8  # variantes con SKU por producto en un resultado (Allbirds tiene ~200)
 MAX_DESCRIPTION = 180
@@ -159,6 +161,8 @@ def _variant_entry(product: dict[str, Any], sku: dict[str, Any]) -> dict[str, An
     labels = [str(sku.get("color") or ""), str(sku.get("size") or "")]
     entry["options"] = " / ".join(label for label in labels if label)
     entry["price"] = sku.get("price")
+    if sku.get("list_price"):
+        entry["was"] = sku["list_price"]
     entry["available"] = sku.get("available") is not False
     if sku.get("grams"):
         entry["weight_grams"] = sku["grams"]
@@ -368,6 +372,13 @@ def _has_size(product: dict[str, Any], size: str) -> bool:
 MAX_SPECS = 6
 MAX_SPEC_CHARS = 80
 MAX_OPTION_VALUES = 12
+# Decisión 117: la tienda muestra en sus páginas otros precios que su catálogo (un descuento) y
+# la página de este producto no se pudo leer.
+PRICE_NOTE = (
+    "This is the store's list price: its website shows discounted prices on other products, so "
+    "this one may cost less there. Whenever you give this price, add that the customer should "
+    "verify the final price on the website because it may have a discount."
+)
 # Lo que la ficha cuenta y no es del producto (la política de la tienda está en sus documentos).
 _POLICY_SPEC = re.compile(r"return|refund|shipping|warrant|devoluc|env[ií]o|garant", re.I)
 
@@ -399,6 +410,8 @@ def present(
         found["price_max"] = product["price_max"]
     if product.get("compare_at"):
         found["on_sale_was"] = product["compare_at"]
+    if product.get("price_check") == LIST_PRICE:  # decisión 117
+        found["price_note"] = PRICE_NOTE
     variants = _variants(view, product)
     measured = measures(f"{query} {size}")
     exact, closest = match_variants(product, measured)
@@ -557,6 +570,8 @@ def _variants(view: dict[str, Any], product: dict[str, Any]) -> list[dict[str, A
             if item.get("size"):
                 entry["size"] = item["size"]
             entry["price"] = item.get("price")
+            if item.get("list_price"):
+                entry["was"] = item["list_price"]
             entry["available"] = item.get("available") is not False
             if item.get("grams"):
                 entry["weight_grams"] = item["grams"]

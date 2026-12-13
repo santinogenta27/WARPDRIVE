@@ -25,6 +25,8 @@ import json
 import re
 import secrets
 import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -57,8 +59,26 @@ Q_CUSTOMERS = (
 )
 Q_PRODUCTS = """query Productos { shop { currencyCode }
 products(first: 100, query: "status:active") { nodes { id title productType tags description
-  options { name } variants(first: 100) { nodes { id sku title price inventoryQuantity
-    inventoryItem { tracked } selectedOptions { name value } } } } } }"""
+  collections(first: 20) { nodes { id } }
+  options { name } variants(first: 100) { nodes { id sku title price compareAtPrice
+    inventoryQuantity inventoryItem { tracked } selectedOptions { name value } } } } } }"""
+# Los descuentos automáticos activos (decisión 117): Shopify los aplica en el carrito y el precio
+# de la variante no los trae. `read_discounts` va incluido en `write_discounts`.
+Q_DISCOUNTS = """query Descuentos {
+discountNodes(first: 50, query: "method:automatic status:active") { pageInfo { hasNextPage }
+  __typename
+  ... on DiscountAutomaticBasic { title context { __typename }
+    minimumRequirement { __typename }
+    customerGets {
+      value { __typename ... on DiscountPercentage { percentage }
+        ... on DiscountAmount { amount { amount } appliesOnEachItem } }
+      items { __typename
+        ... on DiscountProducts { products(first: 250) { pageInfo { hasNextPage } nodes { id } }
+          productVariants(first: 250) { pageInfo { hasNextPage } nodes { id } } }
+        ... on DiscountCollections {
+          collections(first: 50) { pageInfo { hasNextPage } nodes { id } } } } } }
+  ... on DiscountAutomaticApp { title }
+  ... on DiscountAutomaticBxgy { title } } } } }"""
 Q_PURCHASES = """query Compras($q: String!) {
 orders(first: 100, query: $q, sortKey: CREATED_AT, reverse: true) { nodes { name cancelledAt
   currencyCode totalPriceSet { shopMoney { amount currencyCode } }
@@ -139,10 +159,104 @@ def matches(query: str, text: str) -> bool:
     return not wanted or bool(wanted & words(text))
 
 
-def product_view(product: dict[str, Any], currency: str | None) -> dict[str, Any]:
-    """Un producto de Shopify con la forma del producto canónico: precio y stock por variante
-    tal como los tiene la tienda. Sin seguimiento de inventario, el stock es null (disponible)."""
+# -- descuentos automáticos (decisión 117) --------------------------------------------------------
+PRICE_NOTE = (
+    "The store has an automatic discount that may apply to this product at checkout (it depends "
+    "on the cart or the customer, so it isn't in this price). Whenever you give this price, say "
+    "the final price at checkout may be lower."
+)
+
+
+@dataclass(frozen=True)
+class AutomaticDiscount:
+    """Un descuento automático activo. `exact`: se puede calcular el precio (para todos, sin
+    mínimo, un porcentaje o un monto por unidad); si no, solo se avisa. `products`, `variants` y
+    `collections` vacíos y `everything`: vale para todos los productos."""
+
+    title: str
+    exact: bool
+    percentage: float = 0.0  # 0 a 1, como lo da Shopify
+    amount: float = 0.0  # por unidad
+    everything: bool = False
+    products: frozenset[str] = frozenset()
+    variants: frozenset[str] = frozenset()
+    collections: frozenset[str] = frozenset()
+
+    def applies(self, product: dict[str, Any], variant: dict[str, Any]) -> bool:
+        if self.everything or str(variant.get("id")) in self.variants:
+            return True
+        if str(product.get("id")) in self.products:
+            return True
+        found = {str(c.get("id")) for c in (product.get("collections") or {}).get("nodes") or []}
+        return bool(found & self.collections)
+
+    def price(self, listed: float) -> float:
+        return round(max(listed * (1 - self.percentage) - self.amount, 0.0), 2)
+
+
+def _ids(connection: Any) -> frozenset[str]:
+    return frozenset(str(n.get("id")) for n in (connection or {}).get("nodes") or [])
+
+
+def _more(connection: Any) -> bool:
+    return bool(((connection or {}).get("pageInfo") or {}).get("hasNextPage"))
+
+
+def automatic_discounts(nodes: list[dict[str, Any]], more: bool = False) -> list[AutomaticDiscount]:
+    """Los descuentos automáticos de `discountNodes`. Los de envío gratis no cambian el precio.
+    Si Shopify tiene más de los leídos (`more`, o más productos o colecciones en uno), puede
+    haber un descuento que no se ve: se avisa en todos los productos, nunca se calla."""
+    found: list[AutomaticDiscount] = []
+    if more:
+        found.append(AutomaticDiscount("", exact=False, everything=True))
+    for node in nodes:
+        discount = node.get("discount") or {}
+        kind = str(discount.get("__typename") or "")
+        title = str(discount.get("title") or "")
+        if kind == "DiscountAutomaticFreeShipping":
+            continue
+        if kind != "DiscountAutomaticBasic":  # apps y "llevá X, pagá Y": depende del carrito
+            found.append(AutomaticDiscount(title, exact=False, everything=True))
+            continue
+        gets = discount.get("customerGets") or {}
+        value, items = gets.get("value") or {}, gets.get("items") or {}
+        parts = ("products", "productVariants", "collections")
+        if any(_more(items.get(k)) for k in parts):
+            found.append(AutomaticDiscount(title, exact=False, everything=True))
+            continue
+        scope: dict[str, Any] = {
+            "everything": items.get("__typename") == "AllDiscountItems",
+            "products": _ids(items.get("products")),
+            "variants": _ids(items.get("productVariants")),
+            "collections": _ids(items.get("collections")),
+        }
+        for_all = (discount.get("context") or {}).get("__typename") == "DiscountBuyerSelectionAll"
+        exact = for_all and not discount.get("minimumRequirement")
+        if value.get("__typename") == "DiscountPercentage":
+            percentage = float(value.get("percentage") or 0)
+            found.append(AutomaticDiscount(title, exact, percentage=percentage, **scope))
+        elif value.get("__typename") == "DiscountAmount" and value.get("appliesOnEachItem"):
+            amount = float((value.get("amount") or {}).get("amount") or 0)
+            found.append(AutomaticDiscount(title, exact, amount=amount, **scope))
+        else:  # un monto repartido en el carrito o por cantidad: no es un precio por unidad
+            found.append(AutomaticDiscount(title, exact=False, **scope))
+    return found
+
+
+def product_view(
+    product: dict[str, Any],
+    currency: str | None,
+    discounts: Sequence[AutomaticDiscount] | None = (),
+) -> dict[str, Any]:
+    """Un producto de Shopify con la forma del producto canónico: precio y stock por variante.
+    El precio es el que se paga: con el descuento automático que se puede calcular (el mejor, si
+    hay varios), y el de antes en `list_price`; el precio tachado de la tienda, en `compare_at`.
+    Si puede haber otro descuento que no se puede calcular, `price_note` (decisión 117). Sin
+    seguimiento de inventario, el stock es null (disponible). `discounts` None: no se pudieron
+    leer los descuentos, así que se avisa."""
     variants: list[dict[str, Any]] = []
+    titles: list[str] = []
+    uncertain = discounts is None
     for variant in (product.get("variants") or {}).get("nodes") or []:
         by_name = {
             str(o.get("name", "")).strip().lower(): o.get("value")
@@ -151,17 +265,30 @@ def product_view(product: dict[str, Any], currency: str | None) -> dict[str, Any
         size = next((v for n, v in by_name.items() if n in SIZE_OPTIONS), None)
         color = next((v for n, v in by_name.items() if n in COLOR_OPTIONS), None)
         tracked = bool((variant.get("inventoryItem") or {}).get("tracked"))
-        variants.append(
-            {
-                "sku": str(variant.get("sku") or _number(variant.get("id"))),
-                "size": str(size or variant.get("title") or ""),
-                "color": str(color or ""),
-                "stock": max(int(variant.get("inventoryQuantity") or 0), 0) if tracked else None,
-                "price": float(variant.get("price") or 0),
-            }
-        )
+        listed = float(variant.get("price") or 0)
+        applicable = [d for d in discounts or [] if d.applies(product, variant)]
+        exact = [d for d in applicable if d.exact]
+        # Con varios, Shopify puede combinarlos o no: el mejor de uno solo, y se avisa.
+        uncertain = uncertain or len(applicable) > len(exact) or len(exact) > 1
+        best = min(exact, key=lambda d: d.price(listed)) if exact else None
+        price = best.price(listed) if best else listed
+        if best and price < listed and best.title not in titles:
+            titles.append(best.title)
+        entry: dict[str, Any] = {
+            "sku": str(variant.get("sku") or _number(variant.get("id"))),
+            "size": str(size or variant.get("title") or ""),
+            "color": str(color or ""),
+            "stock": max(int(variant.get("inventoryQuantity") or 0), 0) if tracked else None,
+            "price": price,
+        }
+        if price < listed:
+            entry["list_price"] = listed
+        compare = float(variant.get("compareAtPrice") or 0)
+        if compare > price:
+            entry["compare_at"] = compare
+        variants.append(entry)
     prices = [v["price"] for v in variants]
-    return {
+    view: dict[str, Any] = {
         "code": _number(product.get("id")),
         "name": product.get("title"),
         "category": product.get("productType") or "",
@@ -171,6 +298,16 @@ def product_view(product: dict[str, Any], currency: str | None) -> dict[str, Any
         "in_stock": any(v["stock"] is None or v["stock"] > 0 for v in variants),
         "variants": variants,
     }
+    cheapest = min(variants, key=lambda v: v["price"]) if variants else {}
+    if cheapest.get("list_price"):
+        view["list_price"] = cheapest["list_price"]
+    if cheapest.get("compare_at"):
+        view["compare_at"] = cheapest["compare_at"]
+    if titles:
+        view["discount"] = ", ".join(titles)
+    if uncertain and variants:
+        view["price_note"] = PRICE_NOTE
+    return view
 
 
 def only_size(view: dict[str, Any], size: str | None) -> dict[str, Any]:
@@ -397,16 +534,29 @@ class ShopifyTransport(httpx.BaseTransport):
         ]
         return _json(200, {"customers": customers})
 
-    def _catalog(self) -> tuple[list[dict[str, Any]], str | None]:
+    def _discounts(self) -> list[AutomaticDiscount] | None:
+        """Los descuentos automáticos activos, o None si no se pudieron leer (se avisa)."""
+        try:
+            data = self._gql(Q_DISCOUNTS)
+        except ShopifyError:
+            return None
+        found = data.get("discountNodes") or {}
+        return automatic_discounts(found.get("nodes") or [], _more(found))
+
+    def _catalog(
+        self,
+    ) -> tuple[list[dict[str, Any]], str | None, list[AutomaticDiscount] | None]:
+        discounts = self._discounts()
         data = self._gql(Q_PRODUCTS)
         currency = (data.get("shop") or {}).get("currencyCode")
-        return (data.get("products") or {}).get("nodes") or [], currency
+        return (data.get("products") or {}).get("nodes") or [], currency, discounts
 
     def _products(self, query: str, size: str | None) -> httpx.Response:
-        """Los productos activos (hasta 100) filtrados por las palabras de la búsqueda."""
-        products, currency = self._catalog()
+        """Los productos activos (hasta 100) filtrados por las palabras de la búsqueda, con el
+        precio que se paga (decisión 117)."""
+        products, currency, discounts = self._catalog()
         found = [
-            only_size(product_view(p, currency), size)
+            only_size(product_view(p, currency, discounts), size)
             for p in products
             if matches(
                 query, f"{p.get('title')} {p.get('productType')} {' '.join(p.get('tags') or [])}"
@@ -441,10 +591,10 @@ class ShopifyTransport(httpx.BaseTransport):
     ) -> httpx.Response:
         """El permalink de carrito de Shopify (`/cart/{variante}:{cantidad},...`): abre el
         checkout de la tienda con el carrito armado. No crea nada en Shopify ni cobra."""
-        products, currency = self._catalog()
+        products, currency, discounts = self._catalog()
         lookup: dict[str, tuple[dict[str, Any], dict[str, Any], str]] = {}
         for product in products:
-            view = product_view(product, currency)
+            view = product_view(product, currency, discounts)
             raw = (product.get("variants") or {}).get("nodes") or []
             for node, variant in zip(raw, view["variants"], strict=True):
                 lookup[variant["sku"]] = (view, variant, _number(node.get("id")))

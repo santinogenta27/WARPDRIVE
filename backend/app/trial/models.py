@@ -25,7 +25,7 @@ from app.agent.loop import Agent, AgentResult
 from app.db.connection import tenant_scope
 from app.llm.client import LLMClient, PostgresUsageRecorder
 from app.policy.guardian import Guardian
-from app.trial import keys, overview, service, texts
+from app.trial import catalog, keys, overview, service, texts
 from app.trial import language as visitor
 
 # El aviso de "demo ocupada", del diccionario de la prueba (decisión 112).
@@ -89,6 +89,43 @@ def qualify_superlative(text: str, language: str) -> str:
     if found is None:
         return text
     return f"{text[: found.end()]} ({qualifier}){text[found.end() :]}"
+
+
+# Decisión 117: un precio de lista en una tienda que muestra descuentos en sus páginas, sin
+# verificar en la página de ese producto, va con este aviso.
+CAVEAT = {
+    "es": "Verificá el precio final en la web: puede tener descuento.",
+    "en": "Please check the final price on the website: it may have a discount.",
+}
+_CAVEAT_SAID = re.compile(
+    r"(?i)verific\w*\s+el\s+precio\s+final|(?:check|verify)\s+the\s+final\s+price"
+)
+_AMOUNT = re.compile(r"\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?")
+
+
+def _listed_amounts(products: list[dict[str, Any]]) -> set[float]:
+    found: set[float] = set()
+    for p in products:
+        if p.get("price_check") != catalog.LIST_PRICE:
+            continue
+        values = [p.get("price"), p.get("price_max")]
+        values += [s.get("price") for s in p.get("skus") or []]
+        found.update(round(float(v), 2) for v in values if v)
+    return found
+
+
+def price_caveat(message: str, products: list[dict[str, Any]], language: str) -> str:
+    """La respuesta con el aviso "verificá el precio final en la web" si da el precio de un
+    producto que es de lista sin verificar y no lo aclara. Sin cambios si no."""
+    if _CAVEAT_SAID.search(message):
+        return message
+    listed = _listed_amounts(products)
+    if not listed:
+        return message
+    said = {catalog.parse_price(m.group(0)) for m in _AMOUNT.finditer(message)}
+    if not {round(v, 2) for v in said if v} & listed:
+        return message
+    return f"{message.rstrip()} {CAVEAT['en' if language == 'en' else 'es']}"
 
 
 class TrialAgent(Agent):
@@ -163,7 +200,16 @@ class TrialAgent(Agent):
             if trial is not None and not trial.complete:
                 qualified = qualify_superlative(result.message, self._reply)
                 if qualified != result.message:
-                    return self._replace(tenant_id, result, qualified)
+                    result = self._replace(tenant_id, result, qualified)
+        if result.action in ("responder", "ejecutar") and _AMOUNT.search(result.message):
+            # Un precio de lista sin verificar nunca sin aviso (decisión 117): en código.
+            try:
+                products = service.sandbox(self._conn, tenant_id).products  # type: ignore[attr-defined]
+            except RuntimeError:  # ya no es una prueba
+                products = []
+            noted = price_caveat(result.message, products, self._reply)
+            if noted != result.message:
+                return self._replace(tenant_id, result, noted)
         return result
 
     def _respond_with_model(self, turn: Any, company: str, tone: str) -> AgentResult:
