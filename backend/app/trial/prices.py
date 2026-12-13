@@ -122,7 +122,12 @@ def _read_all(
     limited = Event()
 
     def read(url: str) -> PageRead | None:
-        return None if limited.is_set() else reader(url)
+        if limited.is_set():  # otra ya dio 429: las que esperan no se piden
+            return None
+        page = reader(url)
+        if page.status == 429:
+            limited.set()
+        return page
 
     pool = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="trial-prices")
     try:
@@ -138,7 +143,6 @@ def _read_all(
         if page is None or page.status == 0:
             continue
         if page.status == 429:
-            limited.set()
             pause = max(PAUSE, timedelta(seconds=page.retry_after or 0))
             until = now + pause
             if changes.blocked_until is None or until > changes.blocked_until:
@@ -168,19 +172,61 @@ def _money(value: float, style: str) -> str:
     return text
 
 
-def _rewrite(message: str, fixed: dict[float, float | None], language: str) -> tuple[str, bool]:
-    """Cada monto de lista que cambió, por el que se paga con el de antes al lado. Devuelve si
-    quedó alguno sin poder corregir (dos precios nuevos posibles)."""
+# El monto de antes que la respuesta ya aclara ("antes USD 2,142", "was $231.53"): no se toca.
+_BEFORE = re.compile(
+    r"(?i)(?:antes|was|before|regular|de lista|list price|tachado|en lugar de|instead of)"
+    r"\W{0,8}(?:USD|US\$|U\$S|ARS|MXN|EUR|\$|€|£)?\s*$"
+)
+# La frase con el aviso, la escriba el código o el modelo ("Te sugiero verificar el precio final
+# en la web, ya que puede tener descuento."): se saca si todos los precios están verificados.
+_CAVEAT_SENTENCE = re.compile(
+    r"(?:^|(?<=[.!?]))(?!\d)\s*[^.!?\n]*?(?:verific\w*\s+el\s+precio\s+final"
+    r"|(?:check|verify)\w*\s+the\s+final\s+price|puede\s+tener\s+(?:un\s+)?descuento"
+    r"|may\s+have\s+a\s+discount)[^.!?\n]*[.!?]?",
+    re.IGNORECASE,
+)
+# Los descuentos con que un modelo calcula un precio (5% a 70%): un monto así de un producto sin
+# verificar hace leer su página.
+_PERCENTS = tuple(k / 100 for k in range(5, 75, 5))
+LIST = catalog.LIST_PRICE
+NEAR = 0.01  # un monto a menos del 1% del de la página es ese precio mal calculado o redondeado
+
+
+def _all_amounts(product: dict[str, Any]) -> set[float]:
+    """Todos los montos de un producto: los de ahora y los de antes."""
+    values = [product.get("price"), product.get("price_max"), product.get("compare_at")]
+    for sku in product.get("skus") or []:
+        values += [sku.get("price"), sku.get("list_price")]
+    return {round(float(v), 2) for v in values if v}
+
+
+def _computed(amount: float, product: dict[str, Any]) -> bool:
+    """Si el monto parece el precio de lista de ese producto con un descuento calculado."""
+    return any(
+        abs(listed * (1 - k) - amount) <= NEAR * amount
+        for listed in _amounts(product)
+        for k in _PERCENTS
+    )
+
+
+def _rewrite(
+    message: str, fixed: dict[float, float | None], exact: dict[float, float], language: str
+) -> tuple[str, bool]:
+    """Cada monto de lista que cambió, por el que se paga con el de antes al lado; cada monto mal
+    calculado, por el exacto de la página. Devuelve si quedó alguno sin poder corregir (dos
+    precios nuevos posibles para el mismo monto de lista)."""
     word = WAS["en" if language == "en" else "es"]
     unresolved = False
 
     def swap(match: re.Match[str]) -> str:
         nonlocal unresolved
         token = match.group(0)
-        old = round(catalog.parse_price(token) or 0, 2)
-        if old not in fixed:
+        value = round(catalog.parse_price(token) or 0, 2)
+        if value in exact:
+            return _money(exact[value], _style(token))
+        if value not in fixed or _BEFORE.search(message[: match.start()]):
             return token
-        new = fixed[old]
+        new = fixed[value]
         if new is None:
             unresolved = True
             return token
@@ -198,12 +244,21 @@ def _pairs(before: dict[str, Any], after: dict[str, Any]) -> list[tuple[float, f
     return [(round(float(a), 2), round(float(b), 2)) for a, b in pairs if a and b]
 
 
+def _with_caveat(message: str, language: str) -> str:
+    if _CAVEAT_SAID.search(message):
+        return message
+    return f"{message.rstrip()} {CAVEAT['en' if language == 'en' else 'es']}"
+
+
+def without_caveat(message: str) -> str:
+    """La respuesta sin el aviso, para cuando todos sus precios están verificados."""
+    return _CAVEAT_SENTENCE.sub("", message).strip()
+
+
 def price_caveat(message: str, products: list[dict[str, Any]], language: str) -> str:
     """La respuesta con el aviso "verificá el precio final en la web" si da el precio de un
     producto que es de lista sin verificar y no lo aclara. Sin cambios si no."""
-    if _CAVEAT_SAID.search(message) or not mentioned(message, products):
-        return message
-    return f"{message.rstrip()} {CAVEAT['en' if language == 'en' else 'es']}"
+    return _with_caveat(message, language) if mentioned(message, products) else message
 
 
 def confirm(
@@ -213,26 +268,55 @@ def confirm(
     reader: Reader,
     now: datetime,
     language: str,
+    catalog: list[dict[str, Any]] | None = None,
 ) -> tuple[str, Changes]:
-    """La respuesta con el precio que se paga en los productos cuyo precio de lista da: lee esas
-    páginas (o usa lo guardado), las reprecia en el lugar y corrige los montos. Lo que no se pudo
-    verificar lleva el aviso. Devuelve también lo nuevo para guardar en la prueba."""
-    shown = mentioned(message, products)
-    if not shown:
-        return message, Changes()
-    changes = _read_all(shown, book, reader, now)
+    """La respuesta con el precio que se paga en los productos que da (`products`: los de las
+    últimas búsquedas). Lee esas páginas (o usa lo guardado), las reprecia en el lugar y corrige
+    los montos: el de lista por el de la página, y uno calculado por el modelo por el exacto.
+
+    El aviso va solo si algún precio de la respuesta no se pudo verificar (también uno del resto
+    del `catalog`, que no se lee); si están todos verificados, se saca aunque lo haya escrito el
+    modelo. Devuelve también lo nuevo para guardar en la prueba."""
+    said = _said(message)
+    listed = mentioned(message, products)
+    known_amounts = set().union(*(_all_amounts(p) for p in products)) if products else set()
+    loose = {a for a in said if a not in known_amounts}
+    computed = [
+        p
+        for p in products
+        if p.get("price_check") == LIST and p.get("url") and p not in listed
+        and any(_computed(a, p) for a in loose)
+    ]  # fmt: skip
+    candidates = listed + computed
+    changes = _read_all(candidates, book, reader, now) if candidates else Changes()
     fixed: dict[float, float | None] = {}
-    for product in shown:
-        page = book.fresh(str(product["url"]), now)
-        if page is None:
+    for product in candidates:
+        if book.fresh(str(product["url"]), now) is None:
             continue
         before = copy.deepcopy(product)
         known(product, before, book, now)
         for old, new in _pairs(before, product):
-            if old == new:
-                continue
-            fixed[old] = new if fixed.get(old, new) == new else None
-    message, unresolved = _rewrite(message, fixed, language)
-    if unresolved and not _CAVEAT_SAID.search(message):
-        message = f"{message.rstrip()} {CAVEAT['en' if language == 'en' else 'es']}"
-    return price_caveat(message, products, language), changes
+            if old != new:
+                fixed[old] = new if fixed.get(old, new) == new else None
+    exact: dict[float, float] = {}
+    for amount in loose:
+        verified = [
+            v
+            for p in products
+            if p.get("price_check") != LIST
+            for v in _amounts(p)
+            if v != amount and abs(v - amount) <= NEAR * v
+        ]
+        if len(set(verified)) == 1:
+            exact[amount] = verified[0]
+    message, unresolved = _rewrite(message, fixed, exact, language)
+    pending = {a for a in loose if a not in exact}
+    unverified = (
+        unresolved
+        or bool(mentioned(message, products))
+        or bool(mentioned(message, catalog or []))
+        or any(p.get("price_check") == LIST and _computed(a, p) for p in computed for a in pending)
+    )
+    if unverified:
+        return _with_caveat(message, language), changes
+    return without_caveat(message), changes

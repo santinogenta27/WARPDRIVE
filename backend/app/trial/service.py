@@ -549,12 +549,9 @@ def product_line(p: dict[str, Any], language: str) -> str:
     if p.get("compare_at"):
         before = _money(p["compare_at"], p["currency"])
         price += f" ({'on sale, was' if en else 'en oferta, antes'} {before})"
-    if p.get("price_check") == catalog.LIST_PRICE:  # decisión 117
-        price += (
-            " (list price: check the final price on the website, it may have a discount)"
-            if en
-            else " (precio de lista: verificá el precio final en la web, puede tener descuento)"
-        )
+    if p.get("price_check") == catalog.LIST_PRICE:
+        # Decisión 117: sin pedirle el aviso al modelo (lo pone el código si hace falta).
+        price += " (catalog price)" if en else " (precio de catálogo)"
     parts = [f"- {p['name']}: {price}"]
     if p.get("category"):
         parts.append(f"{'category' if en else 'categoría'}: {p['category']}")
@@ -983,9 +980,7 @@ def confirm_prices(
     client = sandbox(conn, tenant_id)
     if not isinstance(client, _Sandbox):
         return message
-    shown = [client.products[n] for n in client.recent if n < len(client.products)]
-    reader = client.page_reader or read_store_page
-    fixed, changes = prices.confirm(message, shown, client.book, reader, client.clock(), language)
+    fixed, changes = client.polish(message, language)
     save_page_prices(conn, trial.id, changes)
     return fixed
 
@@ -1022,6 +1017,17 @@ class _Sandbox(TestClient):
         self.book = prices.PriceBook()
         self.originals = {}
         self.recent = []
+
+    def polish(self, message: str, language: str) -> tuple[str, prices.Changes]:
+        """La respuesta del agente lista para el cliente: el precio que se paga en lo que da (o
+        el aviso, solo si no se pudo verificar) y sin los códigos internos de los productos."""
+        shown = [self.products[n] for n in self.recent if n < len(self.products)]
+        reader = self.page_reader or read_store_page
+        fixed, changes = prices.confirm(
+            message, shown, self.book, reader, self.clock(), language, catalog=self.products
+        )
+        codes = {f"P{n + 1:03d}" for n in self.recent}  # como en `mock_products`
+        return shop.hide_codes(fixed, codes), changes
 
     def load(self, products: list[dict[str, Any]], book: prices.PriceBook) -> None:
         self.trial_products = len(products)
