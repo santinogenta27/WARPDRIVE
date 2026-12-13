@@ -41,8 +41,8 @@ la página del producto. Es lo que muestra la web y lo que un buscador indexa.
    - comparar el precio del catálogo con el de las páginas de producto ya leídas, o con dos de
      muestra si no se leyó ninguna;
    - si difieren, los productos sin verificar quedan marcados como "precio de lista";
-   - al buscar, leer las páginas de los productos que se van a mostrar (hasta 3 a la vez, 6 s
-     como máximo) y repreciarlos;
+   - leer solo las páginas de los productos cuyo precio da la respuesta, guardar lo leído 12
+     horas y pausar la tienda tras un 429 (sección 3);
    - lo que no se pudo verificar va con el aviso "verificá el precio final en la web, puede tener
      descuento".
 
@@ -60,13 +60,34 @@ Squarespace):**
   - en otra moneda no se toca.
 - `sources.check_page_prices` y `sources.sample_product_pages`, en el armado. El reporte de
   calidad guarda `page_prices_differ`.
-- `service.verify_prices`, en cada búsqueda, para los productos que se muestran. Lo verificado
-  queda en la memoria del sandbox y no se vuelve a leer.
-- Un producto `list` lleva la instrucción `price_note` en la herramienta y la aclaración en el
-  texto indexado.
+- En la conversación (`app/trial/prices.py`):
+  - **La búsqueda no le pide nada a la tienda.** Usa el precio ya verificado si está vigente; si
+    no, el de lista con el aviso.
+  - **Solo lo que da la respuesta.** Después de que el agente responde, se leen las páginas de
+    los productos (de las últimas búsquedas) cuyo precio de lista aparece en la respuesta, no los
+    8 de la búsqueda. Son hasta 3 a la vez, con 6 s como máximo. El monto se corrige en el texto:
+    "USD 1,499.40 (antes 2,142)".
+  - **Guardado 12 horas, en la prueba.** `trials.page_prices` guarda, por URL, el precio leído y
+    cuándo se leyó (migración 0040). Cada página se lee como mucho una vez cada 12 horas. Una
+    página que respondió sin precio también cuenta como leída. Al vencer, el producto vuelve al
+    precio de lista con el aviso hasta que se lea otra vez.
+  - **429.** Se dejan de pedir páginas a esa tienda por 15 minutos, o por lo que diga
+    `Retry-After` si es más (la tienda de la medición mandó 60 s y siguió limitando más de una
+    hora). Queda en `trials.pages_blocked_until`. Mientras tanto: precio de lista con el aviso.
+- **El aviso solo si ese precio no se pudo verificar.** Ni la herramienta (`price_note`) ni el
+  catálogo indexado le piden el aviso al modelo. Si lo hiciera, quedaba aunque después el código
+  verificara el precio en la página. Si todos los precios de la respuesta están verificados, la
+  frase del aviso se saca aunque la haya escrito el modelo.
+- **El precio exacto de la página.** `price_note` le prohíbe al modelo calcular un descuento con
+  el porcentaje. Si igual lo hace (USD 162.07 en vez de los 162.08 de la web), un monto a menos
+  del 1% del precio de la página se reemplaza por el exacto. Si no se pudo verificar, va el
+  aviso.
+- **Sin códigos internos.** Los códigos de la API simulada de los productos mostrados ("P446",
+  "DEMO-P446-14K") se sacan de la respuesta (`shop.hide_codes`). Solo esos: un "P450" que es
+  parte de un nombre real queda.
 - **En código, no en el prompt:** si la respuesta da el monto de un producto `list` sin la
   aclaración, se agrega "Verificá el precio final en la web: puede tener descuento."
-  (`models.price_caveat`). Nunca sale un precio distinto del de la web sin aviso.
+  (`prices.price_caveat`). Nunca sale un precio distinto del de la web sin aviso.
 
 **Clientes pagos (conector de Shopify, Admin API):** el precio de la variante tampoco trae los
 descuentos automáticos. Ahora:
@@ -97,10 +118,12 @@ tienda de demo lo muestra igual, con el de lista tachado.
 
 ## 4. Riesgos y pendientes
 
-- **Latencia y 429:** cada búsqueda puede leer hasta 3 páginas, con 6 s como máximo. Si la
-  tienda limita, el producto queda `list` y sale con el aviso (nunca sin aviso).
-- **Memoria:** lo verificado vive en el sandbox en memoria. Si se reconstruye, se vuelve a
-  verificar.
+- **Latencia:** una respuesta que da precios de lista puede esperar hasta 6 s las páginas, una
+  vez cada 12 horas por producto. Las búsquedas no esperan nada.
+- **429:** con la tienda en pausa, los productos sin verificar salen a precio de lista con el
+  aviso (nunca sin aviso).
+- **Corregir el texto:** se cambia el monto de lista por el que se paga. Si un mismo monto de
+  lista pasa a dos precios distintos (dos productos), no se cambia y va el aviso.
 - **Precio en la página:** si el tema no publica JSON-LD con el precio final, no se puede
   verificar y queda el aviso.
 - **Descuentos solo en el carrito:** en WooCommerce y Squarespace, si la página no los muestra,

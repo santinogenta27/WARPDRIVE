@@ -14,6 +14,9 @@ Todo con tiendas inventadas: nunca datos de una tienda real.
 """
 
 import json
+import time
+import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -22,7 +25,7 @@ from shopify_admin import FakeShopify, product, variant
 
 from app.connectors import shopify
 from app.tools.runtime import ToolRuntime
-from app.trial import catalog, models, service, shop, sources
+from app.trial import catalog, models, prices, service, shop, sources
 
 SITE = "https://joyeria-acme.example"
 CHAIN_URL = f"{SITE}/products/cadena-cubana-10k"
@@ -207,24 +210,137 @@ def test_el_armado_lee_unas_paginas_de_muestra_si_no_hay(monkeypatch: pytest.Mon
     assert len(seen) == sources.PRICE_SAMPLE == 2
 
 
-# -- 3. en la conversación: se verifica el precio de los productos que se muestran --------------
-def test_la_busqueda_verifica_el_precio_en_la_pagina() -> None:
+# -- 3. en la conversación: se verifica el precio de lo que dice la respuesta -------------------
+NOW = datetime(2026, 12, 13, 12, 0, tzinfo=UTC)
+
+
+def _listed() -> list[dict[str, Any]]:
+    """La cadena, el dije y seis productos más, todos a precio de lista sin verificar."""
     items = _items(_chain_json(), _figa_json())
+    for n in range(6):
+        other = {**_figa_json(), "id": 100 + n, "title": f"Anillo {n}", "handle": f"anillo-{n}"}
+        other["variants"] = [_variant(200 + n, ["Default Title"], f"{300 + n}.00")]
+        items += _items(other)
     for item in items:
         item["price_check"] = catalog.LIST_PRICE
-    pages = {CHAIN_URL: CHAIN_PAGE, FIGA_URL: None}  # la del dije no se pudo leer (un 429)
-    read: list[str] = []
+    return items
 
-    def reader(url: str) -> str | None:
-        read.append(url)
-        return pages[url]
 
-    service.verify_prices(items, reader)
-    chain, figa = items
-    assert chain["price"] == 1499.40 and chain["price_check"] == catalog.PAGE_PRICE
-    assert figa["price"] == 231.53 and figa["price_check"] == catalog.LIST_PRICE
-    service.verify_prices(items, reader)  # la cadena ya está verificada: no se vuelve a leer
-    assert read.count(CHAIN_URL) == 1
+class _Store:
+    """La tienda: cuenta las páginas que se le piden y responde cada una como se le diga."""
+
+    def __init__(self, **answers: prices.PageRead) -> None:
+        self.answers = answers
+        self.read: list[str] = []
+
+    def __call__(self, url: str) -> prices.PageRead:
+        self.read.append(url)
+        page = {CHAIN_URL: CHAIN_PAGE, FIGA_URL: FIGA_PAGE}.get(url, "<p>sin datos</p>")
+        answer = self.answers.get(url.rsplit("/", 1)[-1].replace("-", "_"), prices.PageRead(page))
+        if answer.status == 429:  # la otra página, en paralelo, ya salió
+            time.sleep(0.05)
+        return answer
+
+
+def test_solo_se_leen_las_paginas_de_los_productos_que_da_la_respuesta() -> None:
+    """La búsqueda trajo 8; la respuesta da el precio de uno: solo esa página se pide."""
+    items, store, book = _listed(), _Store(), prices.PriceBook()
+    message, _ = prices.confirm("La cadena sale USD 2,142.", items, book, store, NOW, "es")
+    assert store.read == [CHAIN_URL]
+    assert message == "La cadena sale USD 1,499.40 (antes 2,142)."
+    assert items[0]["price_check"] == catalog.PAGE_PRICE
+    # Sin precios en la respuesta no se pide nada.
+    assert prices.confirm("¿Qué largo buscás?", items, book, store, NOW, "es")[0].endswith("?")
+    assert store.read == [CHAIN_URL]
+
+
+def test_la_respuesta_en_ingles_y_con_coma_decimal_se_corrige_igual() -> None:
+    items, book = _listed(), prices.PriceBook()
+    said = prices.confirm("The Figa is $231.53.", items, book, _Store(), NOW, "en")[0]
+    assert said == "The Figa is $162.08 (was 231.53)."
+    items = _listed()
+    said = prices.confirm("El dije sale USD 231,53.", items, book, _Store(), NOW, "es")[0]
+    assert said == "El dije sale USD 162,08 (antes 231,53)."
+
+
+def test_el_precio_verificado_vale_12_horas() -> None:
+    book, store = prices.PriceBook(), _Store()
+    prices.confirm("USD 2,142", _listed(), book, store, NOW, "es")
+    again = _listed()
+    said, _ = prices.confirm("USD 2,142", again, book, store, NOW + timedelta(hours=11), "es")
+    assert store.read == [CHAIN_URL]  # del guardado, sin pedirla
+    assert said.startswith("USD 1,499.40") and again[0]["price"] == 1499.40
+    prices.confirm("USD 2,142", _listed(), book, store, NOW + timedelta(hours=13), "es")
+    assert store.read == [CHAIN_URL, CHAIN_URL]  # vencido: se lee de nuevo
+
+
+def test_una_pagina_sin_precio_tambien_cuenta_como_leida() -> None:
+    """Se leyó y no publica el precio: queda de lista con el aviso y no se vuelve a pedir."""
+    book, store = prices.PriceBook(), _Store(dije_figa=prices.PageRead("<p>sin precio</p>"))
+    said, _ = prices.confirm("Sale USD 231.53.", _listed(), book, store, NOW, "es")
+    assert said == f"Sale USD 231.53. {models.CAVEAT['es']}"
+    prices.confirm("Sale USD 231.53.", _listed(), book, store, NOW + timedelta(hours=1), "es")
+    assert store.read == [FIGA_URL]
+
+
+def test_la_busqueda_usa_lo_guardado_y_no_pide_paginas() -> None:
+    """La búsqueda no le pide nada a la tienda: aplica el precio guardado (si está vigente)."""
+    items = _listed()
+    book = prices.PriceBook()
+    book.entries[CHAIN_URL] = prices.entry(catalog.page_prices(CHAIN_PAGE, CHAIN_URL), NOW)
+    sandbox = service.offline_sandbox(items, book)
+
+    def no_reads(url: str) -> prices.PageRead:
+        raise AssertionError("la búsqueda no lee páginas")
+
+    sandbox.page_reader = no_reads
+    sandbox.clock = lambda: NOW + timedelta(hours=1)
+    found = sandbox.get("/products", params={"query": "cadena"}).json()["products"]
+    assert found[0]["price"] == 1499.40 and "price_note" not in found[0]
+    found = sandbox.get("/products", params={"query": "figa"}).json()["products"]
+    assert found[0]["price"] == 231.53 and "discount" in found[0]["price_note"]
+    sandbox.clock = lambda: NOW + timedelta(hours=13)  # vencido: vuelve al de lista, con aviso
+    found = sandbox.get("/products", params={"query": "cadena"}).json()["products"]
+    assert found[0]["price"] == 2142.0 and "price_note" in found[0]
+
+
+@pytest.mark.parametrize(
+    ("retry_after", "paused"),
+    [(None, timedelta(minutes=15)), (60.0, timedelta(minutes=15)), (3600.0, timedelta(hours=1))],
+)
+def test_un_429_frena_los_pedidos_a_la_tienda(retry_after: float | None, paused: timedelta) -> None:
+    """15 minutos sin pedirle páginas, o lo que diga Retry-After si es más; mientras tanto, el
+    precio de lista con el aviso."""
+    book = prices.PriceBook()
+    limited = prices.PageRead(None, 429, retry_after)
+    store = _Store(cadena_cubana_10k=limited)
+    said, _ = prices.confirm("USD 2,142", _listed(), book, store, NOW, "es")
+    assert said == f"USD 2,142 {models.CAVEAT['es']}"
+    assert book.blocked_until == NOW + paused
+    store.answers.clear()
+    almost = NOW + paused - timedelta(seconds=1)
+    said, _ = prices.confirm("USD 231.53", _listed(), book, store, almost, "es")
+    assert store.read == [CHAIN_URL]  # el dije no se pidió
+    assert said.endswith(models.CAVEAT["es"])
+    prices.confirm("USD 231.53", _listed(), book, store, NOW + paused, "es")
+    assert store.read == [CHAIN_URL, FIGA_URL]
+
+
+def test_lo_verificado_y_la_pausa_quedan_guardados_en_la_prueba(conn: Any) -> None:
+    """En la fila de la prueba: si el servidor se reinicia, no se vuelve a pedir ni a insistir."""
+    trial_id = conn.execute(
+        "insert into trials (site_url, domain, email, token_hash) values"
+        " (%s, 'joyeria-acme.example', 'duena@joyeria-acme.example', %s) returning id",
+        (SITE, uuid.uuid4().hex),
+    ).fetchone()[0]
+    book = prices.PriceBook()
+    store = _Store(dije_figa=prices.PageRead(None, 429, None))
+    _, changed = prices.confirm("USD 2,142 y USD 231.53", _listed(), book, store, NOW, "es")
+    service.save_page_prices(conn, trial_id, changed)
+    loaded = service.load_page_prices(conn, trial_id)
+    assert loaded.fresh(CHAIN_URL, NOW + timedelta(hours=11)) is not None
+    assert loaded.fresh(CHAIN_URL, NOW + timedelta(hours=13)) is None
+    assert loaded.blocked_until == NOW + timedelta(minutes=15)
 
 
 def test_la_herramienta_avisa_el_precio_de_lista_y_da_el_antes() -> None:
@@ -270,10 +386,98 @@ def test_un_precio_de_lista_sin_verificar_lleva_el_aviso(
         assert result == message
 
 
-def test_el_catalogo_indexado_aclara_el_precio_de_lista() -> None:
+def test_el_aviso_lo_pone_el_codigo_y_no_el_prompt() -> None:
+    """Ni la herramienta ni el catálogo indexado le piden al modelo el aviso: si lo escribiera,
+    quedaría aunque después se verifique el precio. Tampoco puede calcular un descuento."""
     [figa] = _items(_figa_json())
     figa["price_check"] = catalog.LIST_PRICE
-    assert "verificá el precio final" in service.product_line(figa, "es").lower()
+    line = service.product_line(figa, "es").lower()
+    assert "verific" not in line and "descuento" not in line
+    note = shop.PRICE_NOTE.lower()
+    assert "verify the final price" not in note and "add" not in note.split()
+    assert "never calculate" in note
+
+
+# -- 4b. el aviso solo si ese precio no se pudo verificar; el precio exacto de la página ---------
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        # El modelo puso el aviso y la página se pudo leer: se saca.
+        (
+            "La cadena sale USD 2,142. Verificá el precio final en la web: puede tener descuento.",
+            "La cadena sale USD 1,499.40 (antes 2,142).",
+        ),
+        (
+            "La cadena sale USD 2,142. Te sugiero verificar el precio final en la web, ya que "
+            "puede tener descuento. ¿Te la reservo?",
+            "La cadena sale USD 1,499.40 (antes 2,142). ¿Te la reservo?",
+        ),
+        # Calculado por el modelo con el porcentaje: el exacto de la página, sin aviso.
+        ("El dije sale USD 162.07 (antes 231.53).", "El dije sale USD 162.08 (antes 231.53)."),
+        ("The Figa is $162.07.", "The Figa is $162.08."),
+    ],
+)
+def test_con_los_precios_verificados_no_va_el_aviso(message: str, expected: str) -> None:
+    language = "en" if message.startswith("The") else "es"
+    said, _ = prices.confirm(message, _listed(), prices.PriceBook(), _Store(), NOW, language)
+    assert said == expected
+
+
+def test_un_precio_calculado_que_no_se_pudo_verificar_lleva_el_aviso() -> None:
+    store = _Store(dije_figa=prices.PageRead(None, 429, None))
+    said, _ = prices.confirm("El dije sale USD 162.07.", _listed(), prices.PriceBook(), store,
+                             NOW, "es")  # fmt: skip
+    assert said == f"El dije sale USD 162.07. {models.CAVEAT['es']}"
+
+
+def test_el_aviso_va_solo_si_algun_precio_de_la_respuesta_no_se_verifico() -> None:
+    """Dos productos: la cadena se verificó y el dije no (429). El aviso va, una sola vez."""
+    store = _Store(dije_figa=prices.PageRead(None, 429, None))
+    said, _ = prices.confirm(
+        "Cadena: USD 2,142. Dije: USD 231.53.", _listed(), prices.PriceBook(), store, NOW, "es"
+    )
+    assert said == f"Cadena: USD 1,499.40 (antes 2,142). Dije: USD 231.53. {models.CAVEAT['es']}"
+
+
+def test_un_precio_de_lista_del_catalogo_que_no_salio_de_la_busqueda_lleva_el_aviso() -> None:
+    """Un precio que el agente sacó del catálogo indexado: no se lee la página (no está en la
+    búsqueda), pero nunca sale sin aviso."""
+    items, store = _listed(), _Store()
+    said, _ = prices.confirm(
+        "Sale USD 231.53.", items[:1], prices.PriceBook(), store, NOW, "es", catalog=items
+    )
+    assert said == f"Sale USD 231.53. {models.CAVEAT['es']}" and store.read == []
+
+
+# -- 4c. sin códigos internos de producto en la respuesta -----------------------------------------
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Te recomiendo el *Dije Figa* (P001) a USD 162.08.",
+         "Te recomiendo el *Dije Figa* a USD 162.08."),
+        ("P001 – Dije Figa: USD 162.08", "Dije Figa: USD 162.08"),
+        ("El dije (código P001, SKU DEMO-P001-14K) sale USD 162.08.", "El dije sale USD 162.08."),
+        ("1. *Dije Figa* (P001)\n2. *Cadena* (código: P000)", "1. *Dije Figa*\n2. *Cadena*"),
+        ("The pendant (code P001) is $162.08.", "The pendant is $162.08."),
+        # Un código que no es de un producto mostrado (parte de un nombre real): no se toca.
+        ("El reloj Casio P450 sale USD 90.", "El reloj Casio P450 sale USD 90."),
+    ],
+)  # fmt: skip
+def test_la_respuesta_no_muestra_los_codigos_internos(message: str, expected: str) -> None:
+    assert shop.hide_codes(message, {"P000", "P001"}) == expected
+
+
+def test_la_respuesta_del_agente_sale_sin_codigos_y_con_el_precio_de_la_pagina() -> None:
+    """De punta a punta en la API simulada: la búsqueda y después la respuesta."""
+    items = _listed()
+    sandbox = service.offline_sandbox(items, prices.PriceBook())
+    sandbox.page_reader = _Store()
+    sandbox.clock = lambda: NOW
+    found = sandbox.get("/products", params={"query": "figa"}).json()["products"]
+    assert found[0]["code"] == "P002"  # la herramienta lo necesita; el cliente no lo ve
+    said, changes = sandbox.polish("El *Dije Figa* (P002) sale USD 231.53.", "es")
+    assert said == "El *Dije Figa* sale USD 162.08 (antes 231.53)."
+    assert FIGA_URL in changes.entries
 
 
 # -- 5. clientes pagos: los descuentos automáticos de Shopify (Admin API) ------------------------

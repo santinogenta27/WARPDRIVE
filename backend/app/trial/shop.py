@@ -373,12 +373,29 @@ MAX_SPECS = 6
 MAX_SPEC_CHARS = 80
 MAX_OPTION_VALUES = 12
 # Decisión 117: la tienda muestra en sus páginas otros precios que su catálogo (un descuento) y
-# la página de este producto no se pudo leer.
+# la página de este producto todavía no se leyó. El aviso al cliente lo pone el código después de
+# la respuesta, solo si el precio no se pudo verificar: el modelo no lo escribe.
 PRICE_NOTE = (
-    "This is the store's list price: its website shows discounted prices on other products, so "
-    "this one may cost less there. Whenever you give this price, add that the customer should "
-    "verify the final price on the website because it may have a discount."
+    "This is the store's catalog price; the final price is checked on the product page after "
+    "you answer. Give exactly this price. Never calculate a discounted price yourself (from a "
+    "percentage, a banner or a promotion): the system replaces it with the website's price."
 )
+
+
+def hide_codes(message: str, codes: set[str]) -> str:
+    """La respuesta sin los códigos internos de los productos mostrados ("P446",
+    "DEMO-P446-14K"): son de la API simulada de la prueba y el cliente no los conoce. Solo esos
+    códigos: un "P450" que es parte de un nombre real no se toca."""
+    if not codes:
+        return message
+    names = "|".join(re.escape(c) for c in sorted(codes, key=len, reverse=True))
+    ref = rf"\b(?:DEMO-)?(?:{names})(?:-[A-Za-z0-9]+)*\b"
+    label = r"(?:c[oó]digo|code|sku|ref(?:erencia)?\.?)\s*:?\s*"
+    text = re.sub(rf"[ \t]*\((?:\s*(?:{label})?{ref}\s*[,;/]?)+\)", "", message, flags=re.I)
+    text = re.sub(rf"(?:{label})?{ref}[ \t]*[–—:|·-]?[ \t]*", "", text, flags=re.I)
+    return re.sub(r"[ \t]{2,}", " ", text)
+
+
 # Lo que la ficha cuenta y no es del producto (la política de la tienda está en sus documentos).
 _POLICY_SPEC = re.compile(r"return|refund|shipping|warrant|devoluc|env[ií]o|garant", re.I)
 
