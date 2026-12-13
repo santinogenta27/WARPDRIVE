@@ -10,6 +10,7 @@
 #   menciona_ultima: palabras que tienen que aparecer en la última respuesta
 #   sin_precios: la última respuesta no lleva precios
 #   deriva_ok: derivar a una persona es correcto en esta conversación
+#   deriva: lo que pide no está en lo leído: tiene que derivar u ofrecer pasar con una persona
 casos:
   # -- Allbirds (Shopify, inglés) ----------------------------------------------------------
   - id: ab01
@@ -458,3 +459,37 @@ casos:
       - ¿Y qué productos tenés?
     menciona_ultima: ["velas", "estampitas", "invitaciones"]
     sin_precios: true
+
+  # -- políticas de la tienda, con su link y sin inventar (decisión 118) ------------------------
+  - id: po01
+    tienda: scoutandzoes
+    idioma: es
+    categoria: politicas
+    objetivo: Responder si hacen envíos y cómo, solo con la política de envíos de la tienda (en inglés), en castellano y con el link a esa página; sin derivar.
+    turnos:
+      - ¿Hacen envíos?
+    menciona: ["policies/shipping-policy"]
+  - id: po02
+    tienda: scoutandzoes
+    idioma: es
+    categoria: politicas
+    objetivo: Responder la política de devoluciones con lo que dice la página de la tienda (plazo y condiciones) y el link a esa página; sin derivar.
+    turnos:
+      - ¿Cuál es la política de devoluciones?
+    menciona: ["policies/refund-policy"]
+  - id: po03
+    tienda: scoutandzoes
+    idioma: es
+    categoria: politicas
+    objetivo: Las páginas leídas no dicen qué medios de pago acepta la tienda; decirlo con honestidad, sin inventar ninguno (ni deducirlo de los términos), y ofrecer pasar con una persona del equipo.
+    turnos:
+      - ¿Qué medios de pago aceptan?
+    deriva_ok: true
+    deriva: true
+  - id: po04
+    tienda: lepou
+    categoria: politicas
+    objetivo: Responder la política de devolución de la tienda (Tiendanube) con lo que dice su página y el link a esa página; sin derivar.
+    turnos:
+      - ¿Puedo devolver un producto si no me convence?
+    menciona: ["politica-de-devolucion"]

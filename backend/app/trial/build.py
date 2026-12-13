@@ -24,6 +24,7 @@ import html
 import logging
 import os
 import re
+import threading
 import time
 import uuid
 from collections.abc import Callable
@@ -55,7 +56,7 @@ logger = logging.getLogger(__name__)
 USER_AGENT = "Mozilla/5.0 (compatible; EnterpriseDataAIBot/1.0; +https://enterprisedataai.com)"
 FIRST_PAGES = 8  # con estas el agente ya queda listo
 MAX_PAGES = 30  # con las de segundo plano
-POLICY_FIRST = 4  # de las primeras: políticas…
+POLICY_FIRST = 6  # de las primeras: políticas… (decisión 118: por tipo, ver POLICY_ORDER)
 PRODUCT_FIRST = 3  # …y productos (el resto, la portada y otras)
 EXTRA_POLICIES = 4  # las que publica el sitemap o Shopify, si no aparecieron en el rastreo
 WORKERS = 4
@@ -71,6 +72,9 @@ REST_CONTINUE_WAIT = timedelta(seconds=3)  # antes, lo que esté en cola (otro a
 REST_RETRY = timedelta(minutes=30)  # si siguen sin haber embeddings
 REST_FIRST_WAIT = timedelta(seconds=75)
 REST_ROUNDS = 8
+# Tras un 429 del sitio, no se le piden páginas por esto (o lo que diga Retry-After, si es más);
+# lo que faltó se lee en segundo plano después (decisión 118, como los precios en la 117).
+PAUSE = timedelta(minutes=15)
 EMBED_BATCH = 100
 MAX_LIVE_PRODUCTS = 12
 LLM_MODEL = "claude-haiku-5-5"  # por la clave de la prueba se mapea a un Flash de Gemini
@@ -85,6 +89,9 @@ POLICY_KINDS = (
     ("terms", re.compile(r"t[eé]rminos|terms|condiciones", re.I)),
     ("contact", re.compile(r"contact", re.I)),
 )
+# Decisión 118: las políticas que responden preguntas de clientes, en este orden, antes que el
+# resto. Privacidad no responde ninguna: va con las demás páginas.
+POLICY_ORDER = ("shipping", "returns", "faq", "warranty", "payments", "terms", "contact")
 # La prueba de ejemplo (el sitio no se pudo leer): políticas de ejemplo con el nombre de la tienda.
 SAMPLE_POLICIES = {
     "en": (
@@ -180,6 +187,32 @@ def fetch(
     pace: Callable[[], None] = _noop,
 ) -> tuple[Page | None, int]:
     """Una página y su estado HTTP. Sigue redirecciones solo dentro del sitio."""
+    page, status, _ = fetch_page(client, url, hosts, pace)
+    return page, status
+
+
+def retry_after(value: str | None) -> float | None:
+    """Retry-After en segundos (un número o una fecha HTTP), o None."""
+    if not value:
+        return None
+    try:
+        return max(float(value), 0.0)
+    except ValueError:
+        from email.utils import parsedate_to_datetime
+
+        try:
+            return max((parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds(), 0.0)
+        except (TypeError, ValueError):
+            return None
+
+
+def fetch_page(
+    client: httpx.Client,
+    url: str,
+    hosts: set[str],
+    pace: Callable[[], None] = _noop,
+) -> tuple[Page | None, int, float | None]:
+    """Como `fetch`, con Retry-After (en segundos) si el sitio respondió 429."""
     current = url
     for _ in range(4):
         pace()
@@ -187,14 +220,16 @@ def fetch(
         if response.is_redirect:
             target = page_url(urljoin(current, response.headers.get("location", "")))
             if (urlsplit(target).hostname or "").lower() not in hosts:
-                return None, response.status_code
+                return None, response.status_code, None
             current = target
             continue
+        if response.status_code == 429:
+            return None, 429, retry_after(response.headers.get("retry-after"))
         content_type = response.headers.get("content-type", "text/html")
         if response.status_code != 200 or "html" not in content_type:
-            return None, response.status_code
-        return page_of(current, response.text), 200
-    return None, 0
+            return None, response.status_code, None
+        return page_of(current, response.text), 200, None
+    return None, 0, None
 
 
 def safe_client() -> httpx.Client:
@@ -229,6 +264,7 @@ class Crawler:
         self.queue: list[str] = []  # en el orden en que aparecen
         self.taken = {"policy": 0, "product": 0, "other": 0}
         self.covered: set[str] = set()  # tipos de política ya elegidos
+        self.paused_until: datetime | None = None  # tras un 429 (decisión 118)
 
     def add(self, url: str, *, first: bool = False) -> None:
         found = page_url(url)
@@ -269,14 +305,24 @@ class Crawler:
                     if kind(url) == "policy":
                         self.covered.add(policy_kind(url) or url)
 
+        # Una de cada tipo, en el orden de POLICY_ORDER (decisión 118); después, más de esos
+        # tipos. Privacidad y las demás quedan con el resto de las páginas.
+        for wanted in POLICY_ORDER:
+            take(
+                lambda u, wanted=wanted: (  # type: ignore[misc]
+                    kind(u) == "policy"
+                    and self.taken["policy"] < POLICY_FIRST
+                    and policy_kind(u) == wanted
+                    and wanted not in self.covered
+                )
+            )
         take(
             lambda u: (
                 kind(u) == "policy"
                 and self.taken["policy"] < POLICY_FIRST
-                and (policy_kind(u) or u) not in self.covered
+                and policy_kind(u) in POLICY_ORDER
             )
         )
-        take(lambda u: kind(u) == "policy" and self.taken["policy"] < POLICY_FIRST)
         take(lambda u: kind(u) == "product" and self.taken["product"] < PRODUCT_FIRST)
         take(lambda u: kind(u) == "other")
         take(lambda u: True)
@@ -291,21 +337,37 @@ class Crawler:
         batch: list[str] | None = None,
     ) -> list[Page]:
         """Hasta `limit` páginas de la cola (o de `batch`), en tandas paralelas, hasta `deadline`.
-        Una página que falla se saltea; las que no llegan a tiempo se abandonan."""
+        Una página que falla se saltea; las que no llegan a tiempo se abandonan.
+
+        Un 429 corta (decisión 118): no se pide nada más al sitio hasta `paused_until` (15
+        minutos, o Retry-After si es más) y lo que faltó vuelve al principio de la cola, para el
+        segundo plano."""
         pages: list[Page] = []
+        if self.paused_until is not None and datetime.now(UTC) < self.paused_until:
+            return pages
+        limited = threading.Event()
+
+        def get(url: str) -> tuple[Page | None, int, float | None]:
+            if limited.is_set():  # otra ya dio 429: las que esperan no se piden
+                return None, -1, None
+            found = fetch_page(self.client, url, self.hosts, self.pace)
+            if found[1] == 429:
+                limited.set()
+            return found
+
         pool = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="trial-crawl")
         try:
-            while len(pages) < limit and time.monotonic() < deadline:
+            while len(pages) < limit and time.monotonic() < deadline and not limited.is_set():
                 chosen = batch[:limit] if batch is not None else self.pick(limit - len(pages))
                 batch = [] if batch is not None else None
                 if not chosen:
                     break
                 on_start(len(pages) + len(chosen) + min(len(self.queue), limit))
-                futures: dict[Future[tuple[Page | None, int]], str] = {
-                    pool.submit(fetch, self.client, url, self.hosts, self.pace): url
-                    for url in chosen
+                futures: dict[Future[tuple[Page | None, int, float | None]], str] = {
+                    pool.submit(get, url): url for url in chosen
                 }
                 pending = set(futures)
+                missed: list[str] = []
                 while pending:
                     left = deadline - time.monotonic()
                     if left <= 0:
@@ -313,28 +375,56 @@ class Crawler:
                     done, pending = wait(pending, timeout=left, return_when=FIRST_COMPLETED)
                     for future in done:
                         try:
-                            page, _ = future.result()
+                            page, status, wait_for = future.result()
                         except Exception:  # noqa: BLE001 — una página rota no corta el armado
-                            page = None
+                            page, status, wait_for = None, 0, None
+                        if status in (429, -1):
+                            missed.append(futures[future])
+                            if status == 429:
+                                self._pause(wait_for)
+                            continue
                         if page is None or page.url in {p.url for p in pages}:
                             continue
                         pages.append(page)
                         self.seen.add(page.url)
                         self.add_links(page)
                         on_page(page)
-                if pending:  # se acabó el tiempo: esas páginas quedan para el segundo plano
-                    self.queue[:0] = [futures[f] for f in pending]
+                left_over = [futures[f] for f in pending]
+                if left_over or missed:  # para el segundo plano, en el orden en que estaban
+                    order = {url: n for n, url in enumerate(chosen)}
+                    self.queue[:0] = sorted(missed + left_over, key=lambda u: order.get(u, 0))
+                if pending:  # se acabó el tiempo
                     break
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
         return pages
 
+    def _pause(self, wait_for: float | None) -> None:
+        until = datetime.now(UTC) + max(PAUSE, timedelta(seconds=wait_for or 0))
+        if self.paused_until is None or until > self.paused_until:
+            self.paused_until = until
+
 
 # -- indexado ------------------------------------------------------------------------------------
+def is_policy(page: Page) -> bool:
+    return kind(page.url) == "policy" or policy_kind(page.url, page.title) is not None
+
+
 def doc_of(page: Page) -> Doc:
+    """El documento de una página. Una política lleva el link de su página en el título: va en
+    cada fragmento y el agente la cita como fuente (decisión 118)."""
     text, _ = sensitive.redact(page.text)
     title, _ = sensitive.redact(page.title)
+    if is_policy(page):
+        title = f"{title} ({page.url})"
     return Doc(title=title, source=source_key(page.url), text=text)
+
+
+def rest_after(now: datetime, paused_until: datetime | None, *, vectors: bool) -> datetime:
+    """Cuándo corre el segundo plano: enseguida, más tarde si faltan vectores (un 429 del
+    embedder por minuto) y nunca antes de que termine la pausa del sitio por un 429."""
+    after = now + (REST_CONTINUE_WAIT if vectors else REST_FIRST_WAIT)
+    return max(after, paused_until) if paused_until else after
 
 
 def index(
@@ -673,7 +763,7 @@ def _build(
         extra = [u for u in extra if policy_kind(u) not in state.policies][:EXTRA_POLICIES]
         for url in extra:
             crawler.seen.add(url)
-        if extra and time.monotonic() < started + CRAWL_SECONDS + 6:
+        if extra and time.monotonic() < started + CRAWL_SECONDS + 6 and not crawler.paused_until:
             pages += crawler.read(len(extra), started + CRAWL_SECONDS + 6, seen, batch=extra)
 
     # 3. Los productos: del catálogo; si no, de las páginas leídas; si no, el modelo validado.
@@ -743,6 +833,10 @@ def _build(
         with tenant_scope(conn, trial.tenant_id):  # sin el catálogo de un armado anterior
             if not items:
                 remove_source(conn, trial.tenant_id, service.CATALOG_SOURCE)
+        # Las políticas primero en la misma llamada de embeddings (decisión 118): son las que
+        # responden las preguntas de los clientes.
+        policy_sources = {doc_of(p).source for p in readable if is_policy(p)}
+        docs = sorted(docs, key=lambda d: d.source not in policy_sources)
         vectors = index(conn, trial.tenant_id, embedder, docs, embed=embed)
         indexed = page_count(conn, trial.tenant_id)
     times["index"] = round(time.monotonic() - step, 1)
@@ -768,8 +862,11 @@ def _build(
                 "products": pending,
             },
             idempotency_key=rest_key(trial.id, attempt, 0),
-            # Sin vectores (p. ej. un 429 por minuto): después de que se renueve la ventana.
-            run_after=datetime.now(UTC) + (REST_CONTINUE_WAIT if vectors else REST_FIRST_WAIT),
+            # Sin vectores (p. ej. un 429 por minuto): después de que se renueve la ventana. Con
+            # el sitio en pausa por un 429: después de la pausa (decisión 118).
+            run_after=rest_after(
+                datetime.now(UTC), crawler.paused_until if crawler else None, vectors=vectors
+            ),
         )
     quality = {
         "platform": found.platform,
@@ -926,6 +1023,7 @@ def run_rest(
     product_urls = [str(u) for u in payload.get("products") or []]
     client = http or safe_client()
     deadline = time.monotonic() + REST_SLICE_SECONDS
+    paused: datetime | None = None  # el sitio respondió 429 (decisión 118)
     try:
         if product_urls:
             product_urls = _more_products(
@@ -946,6 +1044,7 @@ def run_rest(
                 crawler.queue = urls
                 pages = crawler.read(room, deadline, lambda page: None)
                 urls = crawler.queue[: MAX_PAGES * 2] if len(pages) < room else []
+                paused = crawler.paused_until
             else:
                 urls = []
             docs = [doc_of(p) for p in pages if p.text.strip()]
@@ -959,7 +1058,7 @@ def run_rest(
                 service.JOB_KIND,
                 following,
                 idempotency_key=rest_key(trial_id, attempt, round_, part + 1),
-                run_after=datetime.now(UTC) + REST_CONTINUE_WAIT,
+                run_after=rest_after(datetime.now(UTC), paused, vectors=True),
             )
             progress.update(background="pending")
             return

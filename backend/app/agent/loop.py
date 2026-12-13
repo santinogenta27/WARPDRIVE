@@ -797,7 +797,7 @@ class Agent:
         # La verificación se pide recién cuando el agente intenta usar datos de la cuenta (el
         # guardián lo niega, ver _loop): una pregunta general se responde con los documentos.
         with timing.step(timing.SEARCH, "busqueda"):
-            turn.documents = hybrid_search(self._conn, tenant_id, self._embedder, text, k=5)
+            turn.documents = self._search_documents(tenant_id, text)
         self._audit(
             turn,
             "rag_search",
@@ -826,6 +826,11 @@ class Agent:
             }
         ]
         return self._run_loop(turn, system, messages, manifests)
+
+    def _search_documents(self, tenant_id: uuid.UUID, text: str) -> list[SearchResult]:
+        """Los documentos del turno: la búsqueda híbrida. La prueba gratis suma las políticas de
+        la tienda (decisión 118)."""
+        return hybrid_search(self._conn, tenant_id, self._embedder, text, k=5)
 
     def _load_memory(self, turn: _Turn) -> None:
         """La memoria del cliente (decisión 078), solo con el contacto verificado: la del

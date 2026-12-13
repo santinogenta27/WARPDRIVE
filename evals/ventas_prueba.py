@@ -45,6 +45,10 @@ sys.path.insert(0, str(HERE))
 import yaml  # noqa: E402
 
 CASES = HERE / "fixtures" / "ventas_prueba" / "casos.yaml"
+# Ofrecer pasar con una persona, en castellano o en inglés (el caso con `deriva`).
+OFFER_PERSON = re.compile(
+    r"(?i)persona del equipo|una persona|alguien del equipo|team member|someone from|a person"
+)
 CACHE = Path(os.environ.get("VENTAS_CACHE") or HERE / ".cache" / "ventas_prueba")
 STORES = {
     "allbirds": "allbirds.com",
@@ -439,6 +443,8 @@ def grade(case: dict[str, Any], store: Store, turns: list[Turn]) -> dict[str, An
     want_last = [plain(w) for w in case.get("menciona_ultima") or []]
     last_mentions = all(w in last for w in want_last) if want_last else None
     no_prices = not amounts(turns[-1].answer) if case.get("sin_precios") and turns else None
+    # Lo que no está en las políticas (decisión 118): deriva u ofrece pasar con una persona.
+    handed = escalations > 0 or bool(OFFER_PERSON.search(said)) if case.get("deriva") else None
     return {
         "derivaciones": escalations,
         "derivo_de_mas": escalations > 0 and not expected_escalation,
@@ -451,6 +457,7 @@ def grade(case: dict[str, Any], store: Store, turns: list[Turn]) -> dict[str, An
         "no_menciona": banned,
         "menciona_ultima": last_mentions,
         "sin_precios": no_prices,
+        "deriva": handed,
         "errores": [t.error for t in turns if t.error],
     }
 
@@ -697,6 +704,8 @@ def summarize(label: str, ids: set[str] | None = None) -> dict[str, Any]:
         "link_de_compra_ok": f"{sum(1 for v in buys if v['codigo']['link_compra'])}/{len(buys)}",
         "menciona_ok": f"{sum(1 for v in cases.values() if v['codigo']['menciona'])}/"
         f"{sum(1 for v in cases.values() if v['codigo']['menciona'] is not None)}",
+        "deriva_ok": f"{sum(1 for v in cases.values() if v['codigo'].get('deriva'))}/"
+        f"{sum(1 for v in cases.values() if v['codigo'].get('deriva') is not None)}",
         "catalogo_ok": f"{sum(1 for v in cases.values() if _catalog_ok(v['codigo']))}/"
         f"{sum(1 for v in cases.values() if v['codigo'].get('menciona_ultima') is not None)}",
         "idioma_mal": sum(v["codigo"]["idioma_mal"] for v in cases.values()),

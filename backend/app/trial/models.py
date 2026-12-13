@@ -25,7 +25,8 @@ from app.agent.loop import Agent, AgentResult
 from app.db.connection import tenant_scope
 from app.llm.client import LLMClient, PostgresUsageRecorder
 from app.policy.guardian import Guardian
-from app.trial import catalog, keys, overview, service, texts
+from app.rag.search import SearchResult
+from app.trial import catalog, keys, overview, policies, service, texts
 from app.trial import language as visitor
 
 # El aviso de "demo ocupada", del diccionario de la prueba (decisión 112).
@@ -264,6 +265,12 @@ class TrialAgent(Agent):
             return super()._supervise(turn, answer, cited)
         finally:
             turn.text, turn.tool_calls, turn.decisions = original_text, calls, decisions
+
+    def _search_documents(self, tenant_id: uuid.UUID, text: str) -> list[SearchResult]:
+        """Con las políticas de la tienda que hablan del tema de la pregunta, en cualquier
+        idioma y aunque falten vectores (decisión 118). Si ninguna lo dice, nada más."""
+        found = super()._search_documents(tenant_id, text)
+        return policies.merge(found, policies.for_question(self._conn, tenant_id, text))
 
     def _replace(self, tenant_id: uuid.UUID, result: AgentResult, message: str) -> AgentResult:
         """Cambia la respuesta del turno (la del chat y la guardada en el caso)."""
