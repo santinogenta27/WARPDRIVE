@@ -123,12 +123,14 @@ class FakeShopify:
         orders: list[dict[str, Any]] | None = None,
         products: list[dict[str, Any]] | None = None,
         currency: str = "ARS",
+        discounts: list[dict[str, Any]] | None = None,
     ) -> None:
         self.token = token
         self.scopes = list(ALL_SCOPES if scopes is None else scopes)
         self.orders = [ORDER, UNSHIPPED] if orders is None else orders
         self.products = products or []
         self.currency = currency
+        self.discounts = discounts or []  # descuentos automáticos activos (decisión 117)
         self.calls: list[dict[str, Any]] = []
         self.token_requests: list[dict[str, str]] = []
         self.issued = 0
@@ -259,6 +261,12 @@ class FakeShopify:
         return self._data(
             {"shop": {"currencyCode": self.currency}, "products": {"nodes": self.products}}
         )
+
+    def _descuentos(self, _: dict[str, Any]) -> httpx.Response:
+        if denied := self._denied("read_discounts"):
+            return denied
+        nodes = [{"discount": d} for d in self.discounts]
+        return self._data({"discountNodes": {"nodes": nodes}})
 
     def _reembolso(self, variables: dict[str, Any]) -> httpx.Response:
         if denied := self._denied("write_orders"):

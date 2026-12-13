@@ -707,6 +707,15 @@ def _build(
         raise SiteError("js_only", "sin texto ni productos para leer")
     mode = "store" if products else "services"
     items = _dicts(products)
+    # El precio que se paga (decisión 117): el catálogo puede no traer el descuento que muestra
+    # la página. Se compara con las páginas de producto ya leídas o, si no hay, con unas de muestra.
+    page_prices: bool | None = None
+    if source in sources.FROM_CATALOG and items:
+        items, page_prices = sources.check_page_prices(items, [(p.url, p.markup) for p in pages])
+        if page_prices is None and time.monotonic() < started + CRAWL_SECONDS + 10:
+            read = {sources._path(p.url) for p in pages}
+            sample = sources.sample_product_pages(client, items, read, robots, pace)
+            items, page_prices = sources.check_page_prices(items, sample)
     state.found = items
     times["crawl"] = round(time.monotonic() - started, 1)
     progress.update(
@@ -769,6 +778,8 @@ def _build(
         "found": len(items),
         # El catálogo entero (decisión 115): solo así el agente dice "el más barato".
         "complete": bool(found.complete and source == found.source and not pending),
+        # La página muestra otros precios que el catálogo (decisión 117); None: no se comparó.
+        "page_prices_differ": page_prices,
         "discarded": discarded,
         "pending": len(pending),
         "policies": state.policies,

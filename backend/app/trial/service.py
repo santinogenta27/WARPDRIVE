@@ -35,7 +35,7 @@ from app.db.connection import tenant_scope
 from app.jobs.queue import Job, enqueue
 from app.llm.embedder import Embedder
 from app.mailer import Email, Mailer
-from app.trial import shop, texts
+from app.trial import catalog, shop, texts
 
 JOB_KIND = "trial_build"
 EXPIRE_JOB = "trial_expire"
@@ -548,6 +548,12 @@ def product_line(p: dict[str, Any], language: str) -> str:
     if p.get("compare_at"):
         before = _money(p["compare_at"], p["currency"])
         price += f" ({'on sale, was' if en else 'en oferta, antes'} {before})"
+    if p.get("price_check") == catalog.LIST_PRICE:  # decisión 117
+        price += (
+            " (list price: check the final price on the website, it may have a discount)"
+            if en
+            else " (precio de lista: verificá el precio final en la web, puede tener descuento)"
+        )
     parts = [f"- {p['name']}: {price}"]
     if p.get("category"):
         parts.append(f"{'category' if en else 'categoría'}: {p['category']}")
@@ -907,6 +913,48 @@ def store_checkout(products: list[dict[str, Any]], checkout: dict[str, Any]) -> 
 
 
 SEARCH_RESULTS = 8  # productos por búsqueda en la tienda de ejemplo (`shop.SEARCH_RESULTS`)
+PRICE_WORKERS = 3  # páginas de producto a la vez, para no cargar la tienda (decisión 117)
+PRICE_SECONDS = 6.0  # lo más que espera la búsqueda los precios de las páginas
+
+
+def read_store_page(url: str) -> str | None:
+    """La página de un producto de la tienda, o None (un 429, un error, otro sitio)."""
+    from app.trial import build, sources
+
+    host = (urlsplit(url).hostname or "").lower()
+    try:
+        with build.safe_client() as client:
+            page, _ = build.fetch(client, url, sources.hosts_of(host))
+    except Exception:  # noqa: BLE001 — sin la página queda el precio de lista, con el aviso
+        return None
+    return page.markup if page is not None else None
+
+
+def verify_prices(products: list[dict[str, Any]], reader: Callable[[str], str | None]) -> None:
+    """El precio que se paga, de la página de cada producto marcado como precio de lista
+    (decisión 117). En el lugar: la búsqueda, el carrito y el aviso usan esos mismos productos.
+    Lo que no se pudo leer a tiempo queda como precio de lista (con el aviso)."""
+    from concurrent.futures import ThreadPoolExecutor, wait
+
+    pending = [p for p in products if p.get("price_check") == catalog.LIST_PRICE and p.get("url")]
+    if not pending:
+        return
+    pool = ThreadPoolExecutor(max_workers=PRICE_WORKERS, thread_name_prefix="trial-prices")
+    try:
+        futures = {pool.submit(reader, str(p["url"])): p for p in pending}
+        done, _ = wait(futures, timeout=PRICE_SECONDS)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    for future in done:
+        product = futures[future]
+        try:
+            markup = future.result()
+        except Exception:  # noqa: BLE001
+            continue
+        if markup:
+            fixed = catalog.reprice(product, catalog.page_prices(markup, str(product["url"])))
+            product.clear()
+            product.update(fixed)
 
 
 def _number(value: Any) -> float | None:
@@ -928,6 +976,7 @@ class _Sandbox(TestClient):
     products: list[dict[str, Any]] = []
     loading = False  # el catálogo se sigue leyendo en segundo plano
     complete = False  # se leyó el catálogo entero (decisión 115)
+    page_reader: Callable[[str], str | None] | None = None  # los tests la cambian (decisión 117)
 
     # El cliente de Starlette puede venir con su propio httpx (httpx2): tipos genéricos.
     def send(self, request: Any, **kwargs: Any) -> Any:
@@ -968,6 +1017,9 @@ class _Sandbox(TestClient):
             return type(response)(200, json=data, request=request)
         from app.demo import northwind
 
+        # Antes de mostrarlos, el precio que se paga (decisión 117).
+        shown = [self.products[n] for n in order[:SEARCH_RESULTS]]
+        verify_prices(shown, self.page_reader or read_store_page)
         api = northwind.api_module()
         items = mock_products(self.products)
         found = [

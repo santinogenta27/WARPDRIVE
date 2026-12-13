@@ -731,6 +731,104 @@ def extract(markup: str, page_url: str) -> list[Product]:
     return unique(found)
 
 
+# -- el precio que se paga (decisión 117) ----------------------------------------------------------
+# Una tienda puede mostrar en la página otro precio que el de su catálogo: un descuento
+# automático o una app de descuentos ("30% OFF") que `/products.json` no trae. `price_check` dice
+# de dónde salió el precio: `page`, de la página del producto; `list`, del catálogo, en una tienda
+# que muestra otros precios en sus páginas (puede tener descuento: se avisa).
+PAGE_PRICE, LIST_PRICE = "page", "list"
+PRODUCT_TYPES = {"Product", "ProductGroup", "IndividualProduct", "ProductModel"}
+_VARIANT_PARAM = re.compile(r"[?&]variant=(\d+)")
+
+
+@dataclass(frozen=True)
+class PagePrices:
+    prices: dict[str, float]  # por id de variante ("" = la oferta sin variante)
+    currency: str = ""
+
+
+def page_prices(markup: str, page_url: str) -> PagePrices:
+    """Los precios que muestra la página de un producto, de su JSON-LD: por variante (la oferta
+    con `?variant=` en su link) y sin variante. Solo el producto de la página, no los
+    relacionados que muestra al pie."""
+    path = urlsplit(page_url).path.rstrip("/")
+    products: list[dict[str, Any]] = []
+    for script in _read(markup).scripts:
+        try:
+            data = json.loads(script.strip())
+        except ValueError:
+            continue
+        products += [n for n in _nodes(data) if _types(n) & PRODUCT_TYPES]
+
+    def own(node: dict[str, Any]) -> bool:
+        link = _text(node.get("url")) or _text(node.get("@id"))
+        return bool(link) and urlsplit(link).path.rstrip("/") == path
+
+    stack = [n for n in products if own(n)] or products[:1]
+    prices: dict[str, float] = {}
+    currency = ""
+    while stack:
+        node = stack.pop()
+        variants = node.get("hasVariant")
+        stack.extend(
+            v for v in (variants if isinstance(variants, list) else []) if isinstance(v, dict)
+        )
+        for offer in _offers(node):
+            price = parse_price(offer.get("price")) or parse_price(offer.get("lowPrice"))
+            if price is None or price <= 0:
+                continue
+            link = _text(offer.get("url")) or _text(offer.get("@id")) or _text(node.get("url"))
+            found = _VARIANT_PARAM.search(link)
+            key = found.group(1) if found else ""
+            prices[key] = min(prices.get(key, price), round(price, 2))
+            currency = currency or _text(offer.get("priceCurrency")).upper()
+    return PagePrices(prices, currency)
+
+
+def reprice(product: dict[str, Any], page: PagePrices) -> dict[str, Any]:
+    """El producto con el precio que muestra su página: el que se paga. El de lista queda como
+    "antes" (`compare_at`, y `list_price` en cada variante). Sin el precio de su página (o en
+    otra moneda), queda el de lista marcado `list`."""
+    fixed = {**product, "price_check": LIST_PRICE}
+    if not page.prices or (page.currency and page.currency != str(product.get("currency"))):
+        return fixed
+    listed = float(product.get("price") or 0)
+    skus = [dict(s) for s in product.get("skus") or []]
+    by_variant = {k: v for k, v in page.prices.items() if k}
+    # La oferta sin variante vale para todas solo si el producto tiene un solo precio.
+    single = page.prices.get("") if not product.get("price_max") else None
+
+    def shown(variant_id: str) -> float | None:
+        return by_variant.get(variant_id, single)
+
+    verified = True
+    for sku in skus:
+        value = shown(str(sku.get("id") or ""))
+        if value is None:
+            verified = False
+            continue
+        if value != sku.get("price"):
+            if value < float(sku.get("price") or 0):
+                sku["list_price"] = sku.get("price")
+            sku["price"] = value
+    if skus:
+        stocked = [s for s in skus if s.get("available") is not False] or skus
+        price = min(float(s["price"]) for s in stocked)
+        high = max(float(s["price"]) for s in skus)
+        fixed["skus"] = skus
+        fixed["price_max"] = high if high > price else None
+    else:
+        value = shown(str(product.get("variant_id") or ""))
+        if value is None:
+            return fixed
+        price = value
+    fixed["price"] = price
+    if price < listed:
+        fixed["compare_at"] = max(float(product.get("compare_at") or 0), listed)
+    fixed["price_check"] = PAGE_PRICE if verified else LIST_PRICE
+    return fixed
+
+
 def main_product(markup: str, page_url: str) -> Product | None:
     """El producto de una página de producto (no los relacionados que muestra al pie)."""
     found = extract(markup, page_url)

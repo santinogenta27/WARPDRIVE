@@ -660,6 +660,74 @@ def _shopify_product(item: Any, origin: str, found: Catalog) -> Product | None:
     return product
 
 
+# -- el precio de la página (decisión 117) ---------------------------------------------------
+PRICE_SAMPLE = 2  # páginas de producto que se leen para comparar, si el rastreo no leyó ninguna
+# El catálogo que no sale de la página del producto: su precio puede no ser el que se paga.
+FROM_CATALOG = ("shopify_json", "woocommerce", "squarespace")
+
+
+def _path(url: str) -> str:
+    return urlsplit(url).path.rstrip("/")
+
+
+def check_page_prices(
+    products: list[dict[str, Any]], pages: Iterable[tuple[str, str]]
+) -> tuple[list[dict[str, Any]], bool | None]:
+    """Compara el precio del catálogo con el que muestran las páginas de producto leídas. Las de
+    esos productos quedan con el precio de la página; si alguna muestra otro precio (un descuento
+    que el catálogo no trae), el resto queda marcado como precio de lista, para verificarlo al
+    mostrarlo o avisar. Devuelve (productos, si alguna página mostró otro precio; None si no se
+    leyó ninguna de esos productos)."""
+    by_path = {_path(url): (url, markup) for url, markup in pages}
+    fixed = list(products)
+    checked: set[int] = set()
+    differs = False
+    for n, item in enumerate(products):
+        if item.get("source") not in FROM_CATALOG or _path(str(item.get("url"))) not in by_path:
+            continue
+        url, markup = by_path[_path(str(item.get("url")))]
+        page = catalog.page_prices(markup, url)
+        if not page.prices:
+            continue
+        fixed[n] = catalog.reprice(item, page)
+        checked.add(n)
+        before = (item.get("price"), [s.get("price") for s in item.get("skus") or []])
+        after = (fixed[n].get("price"), [s.get("price") for s in fixed[n].get("skus") or []])
+        differs = differs or before != after
+    if not checked:
+        return products, None
+    if differs:
+        for n, item in enumerate(fixed):
+            if n not in checked and item.get("source") in FROM_CATALOG:
+                fixed[n] = {**item, "price_check": catalog.LIST_PRICE}
+    return fixed, differs
+
+
+def sample_product_pages(
+    client: httpx.Client,
+    products: list[dict[str, Any]],
+    read: set[str],
+    robots: Robots | None = None,
+    pace: Pace | None = None,
+) -> list[tuple[str, str]]:
+    """Unas páginas de producto del catálogo para comparar precios (`PRICE_SAMPLE`), despacio y
+    sin insistir: un 429 o un error deja esa página sin leer."""
+    urls = [
+        str(p["url"])
+        for p in products
+        if p.get("source") in FROM_CATALOG and p.get("url") and _path(str(p["url"])) not in read
+    ][:PRICE_SAMPLE]
+    if not urls:
+        return []
+    polite = Polite(client, origin_of(urls[0]), robots, pace)
+    found = []
+    for url in urls:
+        response = polite.get(url)
+        if response is not None and "html" in response.headers.get("content-type", "text/html"):
+            found.append((url, response.text))
+    return found
+
+
 # -- WooCommerce -----------------------------------------------------------------------------------
 def _woo_money(value: Any, minor: int) -> float | None:
     if value in (None, ""):
