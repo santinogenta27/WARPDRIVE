@@ -11,6 +11,7 @@
    ejemplo. `run_expire_job` la borra a los 7 días si no se convirtió.
 """
 
+import copy
 import hashlib
 import hmac
 import os
@@ -35,7 +36,7 @@ from app.db.connection import tenant_scope
 from app.jobs.queue import Job, enqueue
 from app.llm.embedder import Embedder
 from app.mailer import Email, Mailer
-from app.trial import catalog, shop, texts
+from app.trial import catalog, prices, shop, texts
 
 JOB_KIND = "trial_build"
 EXPIRE_JOB = "trial_expire"
@@ -913,48 +914,80 @@ def store_checkout(products: list[dict[str, Any]], checkout: dict[str, Any]) -> 
 
 
 SEARCH_RESULTS = 8  # productos por búsqueda en la tienda de ejemplo (`shop.SEARCH_RESULTS`)
-PRICE_WORKERS = 3  # páginas de producto a la vez, para no cargar la tienda (decisión 117)
-PRICE_SECONDS = 6.0  # lo más que espera la búsqueda los precios de las páginas
+RECENT_SEARCHES = 3  # búsquedas cuyos productos puede nombrar la respuesta (decisión 117)
 
 
-def read_store_page(url: str) -> str | None:
-    """La página de un producto de la tienda, o None (un 429, un error, otro sitio)."""
+def _retry_after(value: str | None) -> float | None:
+    """Retry-After en segundos (Shopify manda segundos; una fecha HTTP también vale)."""
+    if not value:
+        return None
+    try:
+        return max(float(value), 0.0)
+    except ValueError:
+        from email.utils import parsedate_to_datetime
+
+        try:
+            return max((parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds(), 0.0)
+        except (TypeError, ValueError):
+            return None
+
+
+def read_store_page(url: str) -> prices.PageRead:
+    """La página de un producto de la tienda, con el estado y Retry-After (decisión 117)."""
     from app.trial import build, sources
 
     host = (urlsplit(url).hostname or "").lower()
+    last: dict[str, httpx.Response] = {}
     try:
         with build.safe_client() as client:
-            page, _ = build.fetch(client, url, sources.hosts_of(host))
-    except Exception:  # noqa: BLE001 — sin la página queda el precio de lista, con el aviso
-        return None
-    return page.markup if page is not None else None
+            client.event_hooks["response"].append(lambda r: last.update(response=r))
+            page, status = build.fetch(client, url, sources.hosts_of(host))
+    except Exception:  # noqa: BLE001 — sin respuesta: de lista, con el aviso
+        return prices.PageRead(None, 0)
+    response = last.get("response")
+    wait = _retry_after(response.headers.get("retry-after")) if response is not None else None
+    return prices.PageRead(page.markup if page is not None else None, status, wait)
 
 
-def verify_prices(products: list[dict[str, Any]], reader: Callable[[str], str | None]) -> None:
-    """El precio que se paga, de la página de cada producto marcado como precio de lista
-    (decisión 117). En el lugar: la búsqueda, el carrito y el aviso usan esos mismos productos.
-    Lo que no se pudo leer a tiempo queda como precio de lista (con el aviso)."""
-    from concurrent.futures import ThreadPoolExecutor, wait
+def load_page_prices(conn: psycopg.Connection, trial_id: uuid.UUID) -> prices.PriceBook:
+    """Lo verificado de la prueba y la pausa por un 429 (decisión 117)."""
+    row = conn.execute(
+        "select page_prices, pages_blocked_until from trials where id = %s", (trial_id,)
+    ).fetchone()
+    if row is None:
+        return prices.PriceBook()
+    return prices.PriceBook(dict(row[0] or {}), row[1])
 
-    pending = [p for p in products if p.get("price_check") == catalog.LIST_PRICE and p.get("url")]
-    if not pending:
+
+def save_page_prices(
+    conn: psycopg.Connection, trial_id: uuid.UUID, changes: prices.Changes
+) -> None:
+    """Suma lo leído en un turno a la prueba. Idempotente: por URL, gana la última lectura."""
+    if not changes.entries and changes.blocked_until is None:
         return
-    pool = ThreadPoolExecutor(max_workers=PRICE_WORKERS, thread_name_prefix="trial-prices")
-    try:
-        futures = {pool.submit(reader, str(p["url"])): p for p in pending}
-        done, _ = wait(futures, timeout=PRICE_SECONDS)
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
-    for future in done:
-        product = futures[future]
-        try:
-            markup = future.result()
-        except Exception:  # noqa: BLE001
-            continue
-        if markup:
-            fixed = catalog.reprice(product, catalog.page_prices(markup, str(product["url"])))
-            product.clear()
-            product.update(fixed)
+    conn.execute(
+        "update trials set page_prices = page_prices || %s,"
+        " pages_blocked_until = greatest(pages_blocked_until, %s) where id = %s",
+        (Jsonb(changes.entries), changes.blocked_until, trial_id),
+    )
+
+
+def confirm_prices(
+    conn: psycopg.Connection, tenant_id: uuid.UUID, message: str, language: str
+) -> str:
+    """La respuesta del agente con el precio que se paga en los productos que nombra, leído de
+    sus páginas (o de lo guardado), o con el aviso si no se pudo (decisión 117)."""
+    trial = for_tenant(conn, tenant_id)
+    if trial is None:
+        return message
+    client = sandbox(conn, tenant_id)
+    if not isinstance(client, _Sandbox):
+        return message
+    shown = [client.products[n] for n in client.recent if n < len(client.products)]
+    reader = client.page_reader or read_store_page
+    fixed, changes = prices.confirm(message, shown, client.book, reader, client.clock(), language)
+    save_page_prices(conn, trial.id, changes)
+    return fixed
 
 
 def _number(value: Any) -> float | None:
@@ -976,7 +1009,30 @@ class _Sandbox(TestClient):
     products: list[dict[str, Any]] = []
     loading = False  # el catálogo se sigue leyendo en segundo plano
     complete = False  # se leyó el catálogo entero (decisión 115)
-    page_reader: Callable[[str], str | None] | None = None  # los tests la cambian (decisión 117)
+    # Decisión 117: lo verificado de las páginas, el catálogo tal como se leyó (para volver al
+    # precio de lista cuando lo guardado vence) y los productos de las últimas búsquedas.
+    book: prices.PriceBook
+    originals: dict[int, dict[str, Any]]
+    recent: list[int]
+    page_reader: prices.Reader | None = None  # los tests la cambian
+    clock: Callable[[], datetime] = staticmethod(lambda: datetime.now(UTC))
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.book = prices.PriceBook()
+        self.originals = {}
+        self.recent = []
+
+    def load(self, products: list[dict[str, Any]], book: prices.PriceBook) -> None:
+        self.trial_products = len(products)
+        self.products = products
+        self.book = book
+        self.originals = {
+            n: copy.deepcopy(p)
+            for n, p in enumerate(products)
+            if p.get("price_check") == catalog.LIST_PRICE
+        }
+        self.recent = []
 
     # El cliente de Starlette puede venir con su propio httpx (httpx2): tipos genéricos.
     def send(self, request: Any, **kwargs: Any) -> Any:
@@ -1017,9 +1073,13 @@ class _Sandbox(TestClient):
             return type(response)(200, json=data, request=request)
         from app.demo import northwind
 
-        # Antes de mostrarlos, el precio que se paga (decisión 117).
-        shown = [self.products[n] for n in order[:SEARCH_RESULTS]]
-        verify_prices(shown, self.page_reader or read_store_page)
+        # El precio ya verificado, si está vigente; sin pedirle nada a la tienda (decisión 117).
+        now = self.clock()
+        for n in order[:SEARCH_RESULTS]:
+            if n in self.originals:
+                prices.known(self.products[n], self.originals[n], self.book, now)
+        shown = list(dict.fromkeys([*order[:SEARCH_RESULTS], *self.recent]))
+        self.recent = shown[: SEARCH_RESULTS * RECENT_SEARCHES]
         api = northwind.api_module()
         items = mock_products(self.products)
         found = [
@@ -1105,11 +1165,29 @@ def sandbox(conn: psycopg.Connection, tenant_id: uuid.UUID) -> TestClient:
             checkout_base=f"{public}/demo/{chat_slug(conn, tenant_id)}",
         )
     )
-    client.trial_products = len(products)
-    client.products = products
+    client.load(products, load_page_prices(conn, trial.id))
     client.loading = trial.indexing
     client.complete = trial.complete
     _SANDBOXES[tenant_id] = client
+    return client
+
+
+def offline_sandbox(products: list[dict[str, Any]], book: prices.PriceBook) -> "_Sandbox":
+    """La API simulada sin base de datos, con un catálogo dado (para los tests)."""
+    from app.demo import northwind
+
+    api = northwind.api_module()
+    client = _Sandbox(
+        api.create_app(
+            [],
+            catalog=mock_products(products, "es"),
+            customers=[],
+            order_prefix="DEMO",
+            currency=products[0]["currency"] if products else "USD",
+            checkout_base="http://localhost:8000/demo/prueba",
+        )
+    )
+    client.load(products, book)
     return client
 
 
