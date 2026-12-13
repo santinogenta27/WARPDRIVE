@@ -74,8 +74,17 @@ Squarespace):**
   - **429.** Se dejan de pedir páginas a esa tienda por 15 minutos, o por lo que diga
     `Retry-After` si es más (la tienda de la medición mandó 60 s y siguió limitando más de una
     hora). Queda en `trials.pages_blocked_until`. Mientras tanto: precio de lista con el aviso.
-- Un producto `list` lleva la instrucción `price_note` en la herramienta y la aclaración en el
-  texto indexado.
+- **El aviso solo si ese precio no se pudo verificar.** Ni la herramienta (`price_note`) ni el
+  catálogo indexado le piden el aviso al modelo. Si lo hiciera, quedaba aunque después el código
+  verificara el precio en la página. Si todos los precios de la respuesta están verificados, la
+  frase del aviso se saca aunque la haya escrito el modelo.
+- **El precio exacto de la página.** `price_note` le prohíbe al modelo calcular un descuento con
+  el porcentaje. Si igual lo hace (USD 162.07 en vez de los 162.08 de la web), un monto a menos
+  del 1% del precio de la página se reemplaza por el exacto. Si no se pudo verificar, va el
+  aviso.
+- **Sin códigos internos.** Los códigos de la API simulada de los productos mostrados ("P446",
+  "DEMO-P446-14K") se sacan de la respuesta (`shop.hide_codes`). Solo esos: un "P450" que es
+  parte de un nombre real queda.
 - **En código, no en el prompt:** si la respuesta da el monto de un producto `list` sin la
   aclaración, se agrega "Verificá el precio final en la web: puede tener descuento."
   (`prices.price_caveat`). Nunca sale un precio distinto del de la web sin aviso.
