@@ -145,7 +145,8 @@ def _prospect_row(trial: service.Trial, csrf: str) -> str:
     opened = _when(trial.opened_at) if trial.opened_at else "No"
     pilot = _when(trial.pilot_requested_at) if trial.pilot_requested_at else "No"
     return f"""<tr{pending}><td><b>{esc(trial.name)}</b><br><span class="muted small">
-{esc(trial.domain)}</span>{f'<br><span class="small">{contact}</span>' if contact else ""}</td>
+{esc(trial.domain)}</span>{f'<br><span class="small">{contact}</span>' if contact else ""}
+{' <span class="badge">Mayorista</span>' if trial.wholesale else ""}</td>
 <td>{_when(trial.created_at)}</td><td>{esc(status)}</td><td>{opened}</td>
 <td>{trial.messages}/{service.MAX_MESSAGES}</td><td>{pilot}</td><td>{link_cell}</td>
 <td>{delete}</td></tr>
@@ -186,6 +187,11 @@ a link to chat with their own agent: no email, no code, no login. The link expir
 <input id="email" name="email" type="email"></div>
 <div><label for="idioma">Agent language</label><select id="idioma" name="idioma">
 <option value="en">English</option><option value="es">Español</option></select></div></div>
+<p><label><input type="checkbox" name="mayorista" value="1"> Mayorista: sin precios</label>
+<span class="muted small">The agent never gives prices or offers a cart: it sends the product
+link, and for prices, the store's sign-up link.</span></p>
+<label for="registro">Wholesale sign-up link (optional, only with Mayorista)</label>
+<input id="registro" name="registro" placeholder="www.theirstore.com/account/register">
 <p><button class="primary" type="submit">Create the trial</button></p></form></div>
 <div class="card" style="overflow-x:auto">{table}</div><script>{PROSPECT_JS}</script>"""
     return HTMLResponse(
@@ -211,6 +217,8 @@ def prospects_create(request: Request, form: Form, deps: Deps) -> Response:
                 company=form.get("empresa", ""),
                 email=form.get("email", ""),
                 language=form.get("idioma", "en"),
+                wholesale=form.get("mayorista", "") == "1",
+                signup_url=form.get("registro", ""),
             )
     except (prospect.ProspectError, service.TrialError) as error:
         return RedirectResponse(

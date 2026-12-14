@@ -17,6 +17,7 @@ import hmac
 import os
 import re
 import secrets
+import sys
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -174,6 +175,9 @@ class Trial:
     contact_company: str = ""
     opened_at: datetime | None = None
     first_message_at: datetime | None = None
+    # Prospecto mayorista: el agente nunca da precios (decisión 121).
+    wholesale: bool = False
+    signup_url: str = ""
 
     @property
     def name(self) -> str:
@@ -201,7 +205,8 @@ class View:
 _COLUMNS = (
     "id, company_id, site_url, domain, email, language, status, progress, products, messages,"
     " pilot_requested_at, contact_requested_at, converted_at, created_at, prospect, code_enc,"
-    " prospect_expires_at, contact_name, contact_company, opened_at, first_message_at"
+    " prospect_expires_at, contact_name, contact_company, opened_at, first_message_at,"
+    " wholesale, signup_url"
 )
 
 
@@ -538,21 +543,11 @@ def _money(value: Any, currency: str) -> str:
     return f"{currency} {float(value):,.2f}".replace(".00", "")
 
 
-def product_line(p: dict[str, Any], language: str) -> str:
-    """Una línea del catálogo: nombre, precio (rango y oferta), stock, variantes y link."""
+def product_line(p: dict[str, Any], language: str, wholesale: bool = False) -> str:
+    """Una línea del catálogo: nombre, precio (rango y oferta), stock, variantes y link. En una
+    prueba mayorista, sin precio (decisión 121)."""
     en = language == "en"
-    price = _money(p["price"], p["currency"])
-    if p.get("price_max"):
-        price = f"{'from' if en else 'desde'} {price} {'to' if en else 'hasta'} " + _money(
-            p["price_max"], p["currency"]
-        )
-    if p.get("compare_at"):
-        before = _money(p["compare_at"], p["currency"])
-        price += f" ({'on sale, was' if en else 'en oferta, antes'} {before})"
-    if p.get("price_check") == catalog.LIST_PRICE:
-        # Decisión 117: sin pedirle el aviso al modelo (lo pone el código si hace falta).
-        price += " (catalog price)" if en else " (precio de catálogo)"
-    parts = [f"- {p['name']}: {price}"]
+    parts = [f"- {p['name']}"] if wholesale else [f"- {p['name']}: {_price(p, en)}"]
     if p.get("category"):
         parts.append(f"{'category' if en else 'categoría'}: {p['category']}")
     if p.get("available") is False:
@@ -566,9 +561,25 @@ def product_line(p: dict[str, Any], language: str) -> str:
     return " · ".join(parts)
 
 
-def _catalog_text(products: list[dict[str, Any]], language: str) -> str:
+def _price(p: dict[str, Any], en: bool) -> str:
+    price = _money(p["price"], p["currency"])
+    if p.get("price_max"):
+        price = f"{'from' if en else 'desde'} {price} {'to' if en else 'hasta'} " + _money(
+            p["price_max"], p["currency"]
+        )
+    if p.get("compare_at"):
+        before = _money(p["compare_at"], p["currency"])
+        price += f" ({'on sale, was' if en else 'en oferta, antes'} {before})"
+    if p.get("price_check") == catalog.LIST_PRICE:
+        # Decisión 117: sin pedirle el aviso al modelo (lo pone el código si hace falta).
+        price += " (catalog price)" if en else " (precio de catálogo)"
+    return price
+
+
+def _catalog_text(products: list[dict[str, Any]], language: str, wholesale: bool = False) -> str:
     """El catálogo que indexa el RAG. Aclara que es lo que leímos del sitio, no todo lo que vende
-    la tienda: el agente nunca dice que vende "solo" esto (decisión 101)."""
+    la tienda: el agente nunca dice que vende "solo" esto (decisión 101). En una prueba mayorista,
+    sin precios (decisión 121)."""
     en = language == "en"
     title = "# Catalog" if en else "# Catálogo"
     note = (
@@ -586,7 +597,8 @@ def _catalog_text(products: list[dict[str, Any]], language: str) -> str:
             if en
             else f" Esta lista muestra {len(shown)}; la búsqueda del catálogo los ve a todos."
         )
-    return "\n".join([title, "", note, "", *(product_line(p, language) for p in shown)])
+    lines = (product_line(p, language, wholesale) for p in shown)
+    return "\n".join([title, "", note, "", *lines])
 
 
 def suggestions_for(
@@ -632,7 +644,9 @@ def _configure(
     from app.demo import northwind
 
     assert trial.tenant_id is not None
-    instructions = case_type_texts(trial.language)
+    # Mayorista (decisión 121): sin carrito ni búsqueda por precio. La herramienta no existe para
+    # la empresa: el agente no la puede llamar.
+    instructions = case_type_texts(trial.language, wholesale=trial.wholesale)
     northwind.configure_tools(
         conn,
         trial.tenant_id,
@@ -642,7 +656,7 @@ def _configure(
         # Un sitio que no es tienda no tiene pedidos ni productos: sin esos tipos de caso, el
         # agente atiende con las páginas del sitio (decisión 101).
         active=dict.fromkeys(CASE_TYPES, mode != "services"),
-        spec=shop.openapi(),
+        spec=shop.openapi(wholesale=trial.wholesale),
     )
     suggestions = suggestions_for(trial.language, products, mode)
     widget.save(
@@ -686,10 +700,15 @@ def coverage(trial: Trial, language: str | None = None) -> tuple[str, bool]:
     return (f"{text} {t['coverage_thin']}" if thin else text), thin
 
 
-def case_type_texts(language: str) -> dict[str, str]:
-    """Las instrucciones de los tipos de caso de la prueba, en el idioma de la empresa."""
+def case_type_texts(language: str, wholesale: bool = False) -> dict[str, str]:
+    """Las instrucciones de los tipos de caso de la prueba, en el idioma de la empresa. Una
+    prueba mayorista vende sin precios ni carrito (decisión 121): `shopping_wholesale.yaml`."""
     folder = HERE / "case_types" / ("en" if language == "en" else "es")
-    return {kind: (folder / f"{kind}.yaml").read_text("utf-8") for kind in CASE_TYPES}
+
+    def file(kind: str) -> str:
+        return f"{kind}_wholesale" if wholesale and kind == "shopping" else kind
+
+    return {kind: (folder / f"{file(kind)}.yaml").read_text("utf-8") for kind in CASE_TYPES}
 
 
 def run_build_job(conn: psycopg.Connection, job: Job) -> None:
@@ -975,7 +994,7 @@ def confirm_prices(
     """La respuesta del agente con el precio que se paga en los productos que nombra, leído de
     sus páginas (o de lo guardado), o con el aviso si no se pudo (decisión 117)."""
     trial = for_tenant(conn, tenant_id)
-    if trial is None:
+    if trial is None or trial.wholesale:  # mayorista: la respuesta no lleva precios (121)
         return message
     client = sandbox(conn, tenant_id)
     if not isinstance(client, _Sandbox):
@@ -1011,6 +1030,9 @@ class _Sandbox(TestClient):
     recent: list[int]
     page_reader: prices.Reader | None = None  # los tests la cambian
     clock: Callable[[], datetime] = staticmethod(lambda: datetime.now(UTC))
+    # Mayorista (decisión 121): sin carrito, sin búsqueda por precio y sin precios en lo que
+    # devuelve. En código: el modelo no ve un precio aunque lo pida.
+    wholesale = False
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -1042,6 +1064,25 @@ class _Sandbox(TestClient):
 
     # El cliente de Starlette puede venir con su propio httpx (httpx2): tipos genéricos.
     def send(self, request: Any, **kwargs: Any) -> Any:
+        if not self.wholesale:
+            return self._store(request, **kwargs)
+        from app.trial import wholesale
+
+        if request.method == "POST" and request.url.path == "/checkouts":
+            refused = {"error": "no_checkout", "detail": "Wholesale trial: no cart or checkout."}
+            response_type = sys.modules[type(request).__module__].Response  # el httpx del pedido
+            return response_type(403, json=refused, request=request)
+        response = self._store(request, **kwargs)
+        if "application/json" not in response.headers.get("content-type", ""):
+            return response
+        data = wholesale.without_prices(response.json())
+        return type(response)(response.status_code, json=data, request=request)
+
+    def _store(self, request: Any, **kwargs: Any) -> Any:
+        if self.wholesale and request.method == "GET" and request.url.path == "/products":
+            # Sin tope ni orden por precio: no hay precios que filtrar ni ordenar.
+            params = request.url.params.remove("max_price").remove("sort")
+            request = type(request)(request.method, request.url.copy_with(params=params))
         response = super().send(request, **kwargs)
         if request.method == "POST" and request.url.path == "/checkouts":
             # El carrito real de la tienda (decisión 103): la API simulada lo arma con los SKU
@@ -1174,11 +1215,14 @@ def sandbox(conn: psycopg.Connection, tenant_id: uuid.UUID) -> TestClient:
     client.load(products, load_page_prices(conn, trial.id))
     client.loading = trial.indexing
     client.complete = trial.complete
+    client.wholesale = trial.wholesale
     _SANDBOXES[tenant_id] = client
     return client
 
 
-def offline_sandbox(products: list[dict[str, Any]], book: prices.PriceBook) -> "_Sandbox":
+def offline_sandbox(
+    products: list[dict[str, Any]], book: prices.PriceBook, wholesale: bool = False
+) -> "_Sandbox":
     """La API simulada sin base de datos, con un catálogo dado (para los tests)."""
     from app.demo import northwind
 
@@ -1194,6 +1238,7 @@ def offline_sandbox(products: list[dict[str, Any]], book: prices.PriceBook) -> "
         )
     )
     client.load(products, book)
+    client.wholesale = wholesale
     return client
 
 
@@ -1215,6 +1260,8 @@ def view(conn: psycopg.Connection, trial: Trial) -> View:
             "/orders", params={"customer_phone": SAMPLE_PHONE}
         )
         orders = found.json().get("orders", []) if found.status_code == 200 else []
+        if trial.wholesale:  # la página no muestra totales (decisión 121)
+            orders = [{k: v for k, v in o.items() if k != "total"} for o in orders]
     return View(trial, slug, orders)
 
 

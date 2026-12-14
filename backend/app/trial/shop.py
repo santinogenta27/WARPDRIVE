@@ -231,16 +231,26 @@ SEARCH_SUMMARY = (
     "variant exists (requested_variant, with its price, stock and link) or which are the "
     "closest (closest_variants)"
 )
+# Mayorista (decisión 121): la misma búsqueda, sin precios.
+WHOLESALE_SEARCH_SUMMARY = (
+    "Searches the store's catalog: each product with whether it's in stock, its real colors and "
+    "sizes, its specs and its link, and each variant with its SKU and stock. Use it for any "
+    "question about products, sizes, colors, stock or variants. Results are ranked: the best "
+    "matches first. With a karat, width or length in the query (10K, 5mm, 22in), each product "
+    "says whether that exact variant exists (requested_variant, with its stock and link) or "
+    "which are the closest (closest_variants)"
+)
 
 
-def openapi() -> dict[str, Any]:
+def openapi(wholesale: bool = False) -> dict[str, Any]:
     """El OpenAPI de la API simulada con la búsqueda de la prueba: tope de precio y orden por
-    precio. La de Northwind no cambia."""
+    precio. La de Northwind no cambia. Mayorista (decisión 121): sin precios en la búsqueda, ni
+    tope ni orden por precio."""
     from app.demo import northwind
 
     spec = northwind.openapi()
     operation = spec["paths"]["/products"]["get"]
-    operation["summary"] = SEARCH_SUMMARY
+    operation["summary"] = WHOLESALE_SEARCH_SUMMARY if wholesale else SEARCH_SUMMARY
     for param in operation["parameters"]:
         if param["name"] == "query":
             param["description"] = (
@@ -249,6 +259,10 @@ def openapi() -> dict[str, Any]:
                 'asked for ("10K solid cuban chain 5mm 22in"); empty for the whole catalog (with '
                 "sort, the cheapest of everything)"
             )
+            if wholesale:
+                param["description"] = param["description"].split("; empty")[0]
+    if wholesale:
+        return spec
     operation["parameters"] += [
         {
             "name": "max_price",

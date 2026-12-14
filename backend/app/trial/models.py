@@ -26,7 +26,7 @@ from app.db.connection import tenant_scope
 from app.llm.client import LLMClient, PostgresUsageRecorder
 from app.policy.guardian import Guardian
 from app.rag.search import SearchResult
-from app.trial import keys, overview, policies, prices, service, texts
+from app.trial import keys, overview, policies, prices, service, texts, wholesale
 from app.trial import language as visitor
 
 # El aviso de "demo ocupada", del diccionario de la prueba (decisión 112).
@@ -104,6 +104,8 @@ class TrialAgent(Agent):
         guardian: Guardian,
         language: str,
         store_name: str | None = None,
+        wholesale: bool = False,
+        signup: str = "",
     ) -> None:
         recorder = PostgresUsageRecorder(conn)
         self.busy_hit = False
@@ -115,6 +117,9 @@ class TrialAgent(Agent):
         self._store_name = store_name
         # El catálogo leído, para una pregunta general por el catálogo (decisión 113).
         self._catalog: tuple[list[dict[str, Any]], str] | None = None
+        # Prospecto mayorista (decisión 121): nunca da precios; el link de registro de la tienda.
+        self._wholesale = wholesale
+        self._signup = signup
 
     def _hit(self) -> None:
         self.busy_hit = True
@@ -170,6 +175,11 @@ class TrialAgent(Agent):
                 qualified = qualify_superlative(result.message, self._reply)
                 if qualified != result.message:
                     result = self._replace(tenant_id, result, qualified)
+        if self._wholesale:
+            # Sin ningún monto y, si se sacó uno o preguntó el precio, el link de registro
+            # (decisión 121): en código, no en el prompt. Vale para cualquier acción.
+            clean = wholesale.reply(text, result.message, self._reply, self._signup)
+            return self._replace(tenant_id, result, clean) if clean != result.message else result
         if result.action in ("responder", "ejecutar") and prices.AMOUNT.search(result.message):
             # El precio que se paga en lo que da la respuesta, o el aviso (decisión 117): en
             # código, no en el prompt.
@@ -235,7 +245,9 @@ class TrialAgent(Agent):
         """Con las políticas de la tienda que hablan del tema de la pregunta, en cualquier
         idioma y aunque falten vectores (decisión 118). Si ninguna lo dice, nada más."""
         found = super()._search_documents(tenant_id, text)
-        return policies.merge(found, policies.for_question(self._conn, tenant_id, text))
+        merged = policies.merge(found, policies.for_question(self._conn, tenant_id, text))
+        # Mayorista (decisión 121): las páginas del sitio tampoco le muestran un precio al modelo.
+        return wholesale.documents(merged) if self._wholesale else merged
 
     def _replace(self, tenant_id: uuid.UUID, result: AgentResult, message: str) -> AgentResult:
         """Cambia la respuesta del turno (la del chat y la guardada en el caso)."""
@@ -256,7 +268,14 @@ def agent_for(conn: psycopg.Connection, tenant_id: uuid.UUID) -> Agent | None:
         return None
     from app.companies.agent import build_guardian
 
-    return TrialAgent(conn, build_guardian(conn, tenant_id), trial.language, trial.name)
+    return TrialAgent(
+        conn,
+        build_guardian(conn, tenant_id),
+        trial.language,
+        trial.name,
+        wholesale=trial.wholesale,
+        signup=wholesale.signup_link(trial) if trial.wholesale else "",
+    )
 
 
 def reset() -> None:
