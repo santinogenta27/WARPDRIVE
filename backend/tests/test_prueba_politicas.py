@@ -187,7 +187,7 @@ def test_el_agente_de_la_prueba_busca_tambien_en_las_politicas(
 
     monkeypatch.setattr(loop, "hybrid_search", lambda *args, **kwargs: [])
     agent = object.__new__(TrialAgent)
-    agent._conn, agent._embedder = conn, _NoVectors()
+    agent._conn, agent._embedder, agent._wholesale = conn, _NoVectors(), False
     found = agent._search_documents(store, "¿Hacen envíos?")
     assert found and SHIPPING in found[0].title
     paid = object.__new__(loop.Agent)
