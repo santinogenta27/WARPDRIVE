@@ -78,11 +78,17 @@ def create(
     company: str = "",
     email: str = "",
     language: str = "en",
+    wholesale: bool = False,
+    signup_url: str = "",
 ) -> tuple[service.Trial, str]:
-    """Arma la prueba para un prospecto. Devuelve la prueba y el código del link."""
+    """Arma la prueba para un prospecto. Devuelve la prueba y el código del link.
+    `wholesale`: la casilla "Mayorista: sin precios" (decisión 121); `signup_url`, el link de
+    registro de la tienda (opcional)."""
     from app import net
     from app.crypto import encrypt_for
+    from app.trial import wholesale as sales
 
+    signup_url = sales.clean_signup(signup_url) if wholesale else ""
     language = "es" if language == "es" else "en"
     url, domain = service.normalize_site(site, language)
     try:  # una dirección interna no llega ni a guardarse (decisión 076)
@@ -98,11 +104,11 @@ def create(
     code = secrets.token_urlsafe(24)
     row = conn.execute(
         "insert into trials (prospect, site_url, domain, email, language, token_hash, status,"
-        " ip_hash, contact_name, contact_company, prospect_expires_at)"
-        " values (true, %s, %s, %s, %s, %s, 'building', 'operador', %s, %s, now() + %s)"
+        " ip_hash, contact_name, contact_company, prospect_expires_at, wholesale, signup_url)"
+        " values (true, %s, %s, %s, %s, %s, 'building', 'operador', %s, %s, now() + %s, %s, %s)"
         " returning id",
         (url, domain, email, language, service._hash(code), name, company,
-         timedelta(days=PROSPECT_DAYS)),
+         timedelta(days=PROSPECT_DAYS), wholesale, signup_url),
     ).fetchone()  # fmt: skip
     assert row is not None
     trial = service.get(conn, row[0])

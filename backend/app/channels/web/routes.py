@@ -437,8 +437,8 @@ def _purchase_note(conn: psycopg.Connection, tenant_id: uuid.UUID) -> str:
     from app.trial import service as trial
 
     found = trial.for_tenant(conn, tenant_id)
-    if found is None or not trial.has_real_store(found.products or []):
-        return ""
+    if found is None or found.wholesale or not trial.has_real_store(found.products or []):
+        return ""  # mayorista: sin botón de compra (decisión 121)
     return trial.purchase_note(found.language)
 
 

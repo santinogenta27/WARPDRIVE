@@ -476,8 +476,9 @@ BUILD_JS = """
           {className:"ph"}))};f.appendChild(img)}
       else{var ph=document.createElement("div");ph.className="ph";f.appendChild(ph)}
       var cap=document.createElement("figcaption");cap.textContent=p.name;
-      var pr=document.createElement("div");pr.className="price";
-      pr.textContent=money(p.price,p.currency);cap.appendChild(pr);f.appendChild(cap);
+      if(p.price!=null){var pr=document.createElement("div");pr.className="price";
+        pr.textContent=money(p.price,p.currency);cap.appendChild(pr)}
+      f.appendChild(cap);
       grid.appendChild(f);
     });
     $("stale").hidden=!(s.stale&&s.can_retry);
@@ -603,11 +604,13 @@ def _order_card(order: dict[str, Any], t: dict[str, str], language: str) -> str:
             f'<div class="small muted">{esc(t["tracking"])}: {esc(order.get("carrier"))} '
             f"{esc(order['tracking_number'])}</div>"
         )
+    # Una prueba mayorista no muestra el total (decisión 121).
+    total = order.get("total")
+    amount = f" · {esc(i18n.money(total, language))}" if total is not None else ""
     return (
         f'<div class="order"><div class="row"><b>{esc(order["id"])}</b>'
         f'<span class="small">{esc(statuses.get(order["status"], order["status"]))}</span></div>'
-        f'<div class="small">{esc(item.get("name"))} · '
-        f"{esc(i18n.money(order.get('total'), language))}</div>{extra}</div>"
+        f'<div class="small">{esc(item.get("name"))}{amount}</div>{extra}</div>'
     )
 
 
@@ -897,6 +900,13 @@ def trial_code(token: str, request: Request, form: Form, deps: Deps) -> Response
     return RedirectResponse(f"/probar/{token}", status_code=303)
 
 
+def _shown(trial: service.Trial, products: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Los productos que muestra la página: sin precio en una prueba mayorista (decisión 121)."""
+    from app.trial import wholesale
+
+    return list(wholesale.without_prices(products)) if trial.wholesale else products
+
+
 @router.get("/probar/{token}/estado")
 def trial_state(token: str, request: Request, deps: Deps) -> JSONResponse:
     with deps.connection() as conn:
@@ -918,8 +928,11 @@ def trial_state(token: str, request: Request, deps: Deps) -> JSONResponse:
         "error": progress.get("error"),
         "generic": bool(progress.get("generic")),
         "mode": progress.get("mode") or "",
-        # Mientras se arma, los productos que va encontrando (nombre, precio y foto).
-        "products": trial.products if trial.status == "ready" else progress.get("found") or [],
+        # Mientras se arma, los productos que va encontrando (nombre, precio y foto). Mayorista:
+        # sin precio (decisión 121).
+        "products": _shown(
+            trial, trial.products if trial.status == "ready" else progress.get("found") or []
+        ),
         "orders": view.orders,
         "chat_slug": view.chat_slug,
         "messages_left": max(service.MAX_MESSAGES - trial.messages, 0),

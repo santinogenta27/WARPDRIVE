@@ -522,11 +522,12 @@ def page_count(conn: psycopg.Connection, tenant_id: uuid.UUID) -> int:
     return int(row[0]) if row else 0
 
 
-def catalog_doc(products: list[dict[str, Any]], language: str) -> Doc:
+def catalog_doc(products: list[dict[str, Any]], language: str, wholesale: bool = False) -> Doc:
+    """El documento del catálogo que indexa el RAG: sin precios en una prueba mayorista (121)."""
     return Doc(
         title="Catalog" if language == "en" else "Catálogo",
         source=service.CATALOG_SOURCE,
-        text=service._catalog_text(products, language),
+        text=service._catalog_text(products, language, wholesale),
     )
 
 
@@ -825,7 +826,7 @@ def _build(
         text, _ = sensitive.redact(found.llms_text)
         docs.append(Doc(title="llms.txt", source=source_key(f"{origin}/llms.txt"), text=text))
     if items:
-        docs.append(catalog_doc(items, trial.language))
+        docs.append(catalog_doc(items, trial.language, trial.wholesale))
     embed = time.monotonic() < started + BUILD_SECONDS - EMBED_MIN_SECONDS
     with conn.transaction():
         conn.execute("update trials set products = %s where id = %s", (Jsonb(items), trial.id))
@@ -938,7 +939,7 @@ def _build_sample(
             source="politicas_de_ejemplo",
             text=SAMPLE_POLICIES[trial.language],
         ),
-        catalog_doc(items, trial.language),
+        catalog_doc(items, trial.language, trial.wholesale),
     ]
     with conn.transaction():
         conn.execute("update trials set products = %s where id = %s", (Jsonb(items), trial.id))
@@ -1108,7 +1109,9 @@ def _more_products(
     items = current + fresh
     with conn.transaction():
         conn.execute("update trials set products = %s where id = %s", (Jsonb(items), trial.id))
-        index(conn, trial.tenant_id, embedder, [catalog_doc(items, trial.language)])
+        index(
+            conn, trial.tenant_id, embedder, [catalog_doc(items, trial.language, trial.wholesale)]
+        )
     quality = dict(trial.progress.get("quality") or {})
     quality.update(found=len(items), by_source=_by_source(items), pending=len(left))
     old = dict(quality.get("discarded") or {})
