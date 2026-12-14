@@ -1,9 +1,11 @@
 """Fixtures compartidas.
 
-Los tests de base de datos corren contra DATABASE_URL (Neon en desarrollo, Postgres del CI).
-Cada test usa una transacción que se revierte al final: no deja datos en la base.
+Los tests de base de datos corren contra DATABASE_URL: una Postgres local (Docker) o la del CI,
+nunca Neon (decisión 119). Cada test usa una transacción que se revierte al final.
+Con TESTS_SIN_BASE=1 (`make test-sin-base`) corren solo los que no usan base.
 """
 
+import os
 from collections.abc import Iterator
 
 import psycopg
@@ -12,6 +14,17 @@ import pytest
 from app.config import database_url
 from app.db.connection import connect
 from app.db.migrate import migrate
+from app.db.safety import refusal
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    if os.environ.get("TESTS_SIN_BASE"):
+        # Vacía: el .env no la vuelve a cargar y los tests de base se saltean.
+        os.environ["DATABASE_URL"] = ""
+        return
+    message = refusal(database_url())
+    if message:
+        pytest.exit(message, returncode=2)
 
 
 @pytest.fixture(autouse=True)

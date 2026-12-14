@@ -565,7 +565,12 @@ def compare(report: Report, baseline: dict[str, float] | None) -> GateVerdict:
 
 # -- CLI -------------------------------------------------------------------------------------
 def _connect() -> psycopg.Connection:
-    load_dotenv()
+    from app.config import database_url
+    from app.db.safety import refusal
+
+    message = refusal(database_url())  # nunca contra Neon (decisión 119)
+    if message:
+        raise SystemExit(message)
     migrate()
     return connect()
 
