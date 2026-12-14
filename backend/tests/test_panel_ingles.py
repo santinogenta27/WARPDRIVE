@@ -267,7 +267,8 @@ def test_acme_sigue_en_espanol(world: World) -> None:
     assert ">Bandeja<" in client.get("/panel/inbox").text
 
 
-def test_el_login_se_puede_ver_en_ingles() -> None:
+def test_el_login_se_puede_ver_en_ingles(db_url: str) -> None:
+    # La app real, con la base de DATABASE_URL: sin base se saltea (decisión 119).
     client = TestClient(app)
     spanish_login = client.get("/panel/login").text
     assert "Ingresar" in spanish_login and 'href="/panel/login?lang=en"' in spanish_login

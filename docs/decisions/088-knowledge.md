@@ -58,4 +58,4 @@ Con los simulados, Respuesta@3 baja de 44 a 40: está explicado ahí.
 ## Sin verificar
 
 - La extracción de PDFs reales con tablas complejas (celdas en varios renglones), escaneados con OCR o en dos columnas. La heurística de títulos puede tomar como título una línea corta suelta.
-- La re-sincronización semanal en Render: el worker de la API la corre en cada vuelta, como el informe semanal.
+- La re-sincronización semanal en Render: el worker de la API la corre como mucho cada 6 horas, como el informe semanal (decisión 119).

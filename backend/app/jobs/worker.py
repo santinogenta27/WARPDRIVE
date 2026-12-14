@@ -97,6 +97,23 @@ class Worker:
             self._conn.commit()
         return True
 
+    def next_due(self) -> timedelta | None:
+        """Cuánto falta para que haya un job para tomar: uno en cola con fecha futura o uno en
+        curso que se daría por colgado. Cero si ya hay uno; None si no hay ninguno."""
+        row = self._conn.execute(
+            "select min(due) - now() from ("
+            "  select run_after as due from jobs where kind = any(%s) and status = 'queued'"
+            "  union all"
+            "  select locked_at + %s from jobs where kind = any(%s) and status = 'running'"
+            "   and attempts < max_attempts) pending",
+            (list(self._handlers), self._lock_timeout, list(self._handlers)),
+        ).fetchone()
+        self._conn.commit()
+        if row is None or row[0] is None:
+            return None
+        wait: timedelta = row[0]
+        return max(wait, timedelta(0))
+
     def run_forever(self, poll_interval: float = 1.0) -> None:
         while True:
             if not self.run_once():

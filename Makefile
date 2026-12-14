@@ -8,7 +8,7 @@ PYTHON ?= $(if $(wildcard $(VENV_PY)),$(VENV_PY),python)
 
 export PYTHONPATH := backend
 
-.PHONY: install dev migrate test evals evals-en lint api worker whatsapp-setup demo-setup demo-reset
+.PHONY: install dev migrate test test-sin-base evals evals-en lint api worker whatsapp-setup demo-setup demo-reset
 
 install:
 	$(PYTHON) -m pip install -r backend/requirements-dev.txt
@@ -16,7 +16,14 @@ install:
 dev:
 	docker compose up -d db
 
+# Tests y evals: solo contra una Postgres local (make dev) o la del CI. Si DATABASE_URL apunta
+# a Neon, se niegan a correr (decisión 119).
 test:
+	$(PYTHON) -m pytest
+
+# Sin Docker: solo los tests que no usan base (el CI corre el resto).
+test-sin-base: export TESTS_SIN_BASE := 1
+test-sin-base:
 	$(PYTHON) -m pytest
 
 evals:
