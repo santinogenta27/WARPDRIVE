@@ -43,6 +43,6 @@
 
   Funcionamiento:
   - **Idempotente:** la tabla `weekly_reports` (migración 0033) guarda una fila por empresa y semana. Se inserta antes de enviar, en la misma transacción. Si el envío falla, se revierte y se reintenta en la próxima vuelta.
-  - **Quién lo dispara:** lo revisa el worker de la API en cada vuelta, cada 10 minutos.
+  - **Quién lo dispara:** lo revisa el worker de la API como mucho cada 6 horas (decisión 119; antes, cada 10 minutos).
   - **Se puede desactivar:** está activado por defecto (`settings.weekly_report`) y se apaga desde Resultados.
   - **Excepciones:** no sale para las empresas de demo ni para las que no tienen admins.

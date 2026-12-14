@@ -836,8 +836,7 @@ def prospect_page(code: str, request: Request, deps: Deps, op: str = "") -> Resp
         trial = service.find(conn, code)
         if trial is None or not trial.prospect or not prospect.usable(trial):
             return _prospect_gone(request, path)
-        if not prospect.is_operator(trial.id, op) and prospect.note_opened(conn, trial):
-            deps.kick_worker()
+        noticed = not prospect.is_operator(trial.id, op) and prospect.note_opened(conn, trial)
         ui, chosen = _ui(request, "en")
         page: Response
         if trial.status == "building":
@@ -846,6 +845,8 @@ def prospect_page(code: str, request: Request, deps: Deps, op: str = "") -> Resp
             page = _failed_page(conn, trial, code, ui, path)
         else:
             page = _ready_page(service.view(conn, trial), code, ui, path)
+    if noticed:
+        deps.kick_worker()  # con el aviso ya confirmado en la cola
     return _remember(request, page, ui, chosen)
 
 
